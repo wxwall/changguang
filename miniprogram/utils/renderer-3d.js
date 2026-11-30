@@ -105,6 +105,7 @@ const FRAGMENT_SHADER = `
   uniform float uTime;
   uniform float uIsUnlit;
   uniform float uUseTex;
+  uniform float uTexBrightness;
   uniform sampler2D uLedTex;
   uniform vec3 uCamEye;
   uniform float uZoomLevel;
@@ -114,7 +115,8 @@ const FRAGMENT_SHADER = `
 
   void main() {
     if (uUseTex > 0.5) {
-      gl_FragColor = texture2D(uLedTex, vUv);
+      vec4 texCol = texture2D(uLedTex, vUv);
+      gl_FragColor = vec4(clamp(texCol.rgb * uTexBrightness, 0.0, 1.0), texCol.a);
       return;
     }
     if (uIsUnlit > 0.5) {
@@ -191,6 +193,7 @@ class Renderer3D {
     this.ledBuffers = null;
     this.ledTexture = null;
     this.ledTextureVenueName = null;
+    this.ribbonDraws = [];
     this.seatInstBuffers = null;
     this.seatProtoBuffers = null;
     this.seatSimpleProtoBuffers = null;
@@ -294,6 +297,7 @@ class Renderer3D {
     this.uniTime = gl.getUniformLocation(prog, 'uTime');
     this.uniIsUnlit = gl.getUniformLocation(prog, 'uIsUnlit');
     this.uniUseTex = gl.getUniformLocation(prog, 'uUseTex');
+    this.uniTexBrightness = gl.getUniformLocation(prog, 'uTexBrightness');
     this.uniLedTex = gl.getUniformLocation(prog, 'uLedTex');
     this.uniCamEye = gl.getUniformLocation(prog, 'uCamEye');
     this.uniZoomLevel = gl.getUniformLocation(prog, 'uZoomLevel');
@@ -563,6 +567,141 @@ class Renderer3D {
     }
   }
 
+  createRibbonScreenTexture(cfg, venue, tierLevel) {
+    const gl = this.gl;
+    if (!gl || typeof gl.createTexture !== 'function') return null;
+    const rgb = parseHexRgb(cfg && cfg.color) || { r: 56, g: 189, b: 248 };
+    const hex = `rgb(${rgb.r},${rgb.g},${rgb.b})`;
+    const softHex = `rgba(${rgb.r},${rgb.g},${rgb.b},0.22)`;
+    const style = (cfg && cfg.style) || 'sponsor-loop';
+    const customText = (cfg && cfg.customText ? String(cfg.customText) : '').trim();
+    const venueName = (venue && venue.name ? String(venue.name).trim() : '') || '体育馆';
+    const defaultWelcome = `${venueName}欢迎您`;
+
+    if (typeof wx !== 'undefined' && typeof wx.createOffscreenCanvas === 'function') {
+      try {
+        const w = 1024;
+        const h = 128;
+        const canvas = wx.createOffscreenCanvas({ type: '2d', width: w, height: h });
+        const ctx = canvas.getContext('2d');
+
+        // Dark LED backing + subtle vertical accent gradient
+        const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+        bgGrad.addColorStop(0, '#050811');
+        bgGrad.addColorStop(0.5, '#0b1324');
+        bgGrad.addColorStop(1, '#050811');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, w, h);
+
+        // Top & bottom neon trim lines
+        ctx.fillStyle = hex;
+        ctx.fillRect(0, 0, w, 5);
+        ctx.fillRect(0, h - 5, w, 5);
+
+        if (style === 'score-ticker') {
+          const text = customText || defaultWelcome;
+          ctx.fillStyle = softHex;
+          ctx.fillRect(0, 14, w, h - 28);
+
+          // Scoreboard badge on left
+          ctx.fillStyle = hex;
+          ctx.fillRect(18, 26, 120, h - 52);
+          ctx.fillStyle = '#050811';
+          ctx.font = 'bold 26px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`T${tierLevel || 1} LIVE`, 78, h / 2);
+
+          ctx.fillStyle = '#F8FAFC';
+          ctx.font = 'bold 34px sans-serif';
+          ctx.textAlign = 'left';
+          ctx.fillText(text, 162, h / 2);
+        } else if (style === 'club-crest') {
+          const text = customText || defaultWelcome;
+          ctx.fillStyle = softHex;
+          ctx.fillRect(0, 14, w, h - 28);
+
+          // Draw two symmetric crest shields
+          const drawCrest = (cx, cy) => {
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(cx, cy - 34);
+            ctx.lineTo(cx + 28, cy - 22);
+            ctx.lineTo(cx + 22, cy + 16);
+            ctx.lineTo(cx, cy + 36);
+            ctx.lineTo(cx - 22, cy + 16);
+            ctx.lineTo(cx - 28, cy - 22);
+            ctx.closePath();
+            ctx.fillStyle = hex;
+            ctx.fill();
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+            ctx.fillStyle = '#050811';
+            ctx.font = 'bold 24px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('★', cx, cy + 2);
+            ctx.restore();
+          };
+          drawCrest(110, h / 2);
+          drawCrest(w - 110, h / 2);
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = 'bold 40px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, w / 2, h / 2);
+        } else {
+          // 'sponsor-loop' — continuous seamless band without vertical dividers
+          const label = customText || defaultWelcome;
+          ctx.fillStyle = softHex;
+          ctx.fillRect(0, 14, w, h - 28);
+          const segments = label.length > 14 ? 1 : 2;
+          const segW = w / segments;
+          for (let s = 0; s < segments; s++) {
+            const x0 = s * segW;
+            ctx.fillStyle = '#F8FAFC';
+            ctx.font = 'bold 30px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(label, x0 + segW / 2, h / 2);
+          }
+        }
+
+        // Subtle LED scanlines
+        ctx.fillStyle = 'rgba(0,0,0,0.18)';
+        for (let y = 8; y < h; y += 6) {
+          ctx.fillRect(0, y, w, 1);
+        }
+
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const pixels = new Uint8Array(imgData.data.buffer || imgData.data);
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        return tex;
+      } catch (e) {
+        // Fallback to 1x1 solid texture below
+      }
+    }
+
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([rgb.r, rgb.g, rgb.b, 255]));
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return tex;
+  }
+
   rebuildSceneMeshes() {
     if (!this.venue || !this.gl) return;
 
@@ -579,6 +718,14 @@ class Renderer3D {
     this.disposeBufferGroup(this.birdRoofWireBuffers);
     this.disposeBufferGroup(this.ledBuffers);
     this.disposeBufferGroup(this.seatInstBuffers);
+    if (Array.isArray(this.ribbonDraws)) {
+      for (let i = 0; i < this.ribbonDraws.length; i++) {
+        const rd = this.ribbonDraws[i];
+        if (rd.buffers) this.disposeBufferGroup(rd.buffers);
+        if (rd.texture && this.gl) this.gl.deleteTexture(rd.texture);
+      }
+    }
+    this.ribbonDraws = [];
     this.solidBuffers = null;
     this.screenBuffers = null;
     this.alphaBuffers = null;
@@ -642,6 +789,8 @@ class Renderer3D {
     // 4. Stand Tiers: Stepped concrete rows, row-by-row 3D seats, radial stairs + handrails,
     //    carved vomitory tunnels, architectural VIP luxury suites, front guardrails
     this.buildStandTiersMesh(solid, alpha, screens);
+    const ribbonLayers = [];
+    this.buildTierInnerRibbonScreens(solid, screens, ribbonLayers);
 
     // 5. Architectural Thick Roof Canopy Ring (isolated buffers so bird-eye mode shows transparent outline only)
     const roofSolid = new MeshBuilder(4096);
@@ -668,6 +817,20 @@ class Renderer3D {
     }
 
     this.solidBuffers = this.uploadMesh(solid);
+    for (let i = 0; i < ribbonLayers.length; i++) {
+      const layer = ribbonLayers[i];
+      if (!layer || !layer.builder || layer.builder.vertexCount === 0) continue;
+      const buffers = this.uploadMesh(layer.builder);
+      const texture = this.createRibbonScreenTexture(layer.cfg, this.venue, layer.tierLevel);
+      if (buffers && texture) {
+        this.ribbonDraws.push({
+          tierLevel: layer.tierLevel,
+          buffers,
+          texture,
+          brightness: layer.cfg ? layer.cfg.brightness : 1.0,
+        });
+      }
+    }
     this.screenBuffers = this.uploadMesh(screens);
     this.alphaBuffers = this.uploadMesh(alpha);
     this.beamBuffers = this.uploadMesh(beams);
@@ -821,13 +984,14 @@ class Renderer3D {
     gl.drawArrays(drawMode !== undefined ? drawMode : gl.TRIANGLES, 0, bufGroup.count);
   }
 
-  drawTexturedBufferGroup(bufGroup, texture) {
+  drawTexturedBufferGroup(bufGroup, texture, brightness = 1.0) {
     if (!bufGroup || bufGroup.count === 0 || !bufGroup.uvBuf || !texture) return;
     const gl = this.gl;
 
     if (this.uniIsInstancedSeat) gl.uniform1f(this.uniIsInstancedSeat, 0.0);
     gl.uniform1f(this.uniIsUnlit, 1.0);
     if (this.uniUseTex) gl.uniform1f(this.uniUseTex, 1.0);
+    if (this.uniTexBrightness) gl.uniform1f(this.uniTexBrightness, brightness);
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -857,6 +1021,7 @@ class Renderer3D {
       gl.disableVertexAttribArray(this.attribUv);
     }
     if (this.uniUseTex) gl.uniform1f(this.uniUseTex, 0.0);
+    if (this.uniTexBrightness) gl.uniform1f(this.uniTexBrightness, 1.0);
     gl.bindTexture(gl.TEXTURE_2D, null);
   }
 
@@ -973,6 +1138,14 @@ class Renderer3D {
     }
     if (this.ledBuffers && this.ledBuffers.count > 0 && this.ledTexture) {
       this.drawTexturedBufferGroup(this.ledBuffers, this.ledTexture);
+    }
+    if (Array.isArray(this.ribbonDraws)) {
+      for (let i = 0; i < this.ribbonDraws.length; i++) {
+        const rd = this.ribbonDraws[i];
+        if (rd && rd.buffers && rd.buffers.count > 0 && rd.texture) {
+          this.drawTexturedBufferGroup(rd.buffers, rd.texture, rd.brightness);
+        }
+      }
     }
 
     // 2. Tempered glass guardrails & transparent roof

@@ -11,9 +11,10 @@ const {
   getTierRowsAtAngle,
   getInfieldCornerTransitionAngles,
   getRowInwardNormal,
-  computeVomitoryAngularBounds
+  computeVomitoryAngularBounds,
+  resolveTierRibbonScreenConfig
 } = require('./schema-geometry');
-const { hexToSeat3D } = require('./seat-colors');
+const { hexToSeat3D, parseHexRgb } = require('./seat-colors');
 
 class StandMixinHolder {
 
@@ -32,8 +33,8 @@ class StandMixinHolder {
       { pan: [0.68, 0.48, 0.16, 1.0], back: [0.56, 0.39, 0.12, 1.0] }, // 3F Matte Amber VIP
       { pan: [0.40, 0.27, 0.68, 1.0], back: [0.33, 0.22, 0.58, 1.0] }  // 4F Matte Violet
     ];
-    const concreteStepCol = [0.25, 0.29, 0.36, 1.0];
-    const concreteRiserCol = [0.22, 0.26, 0.33, 1.0];
+    const concreteStepCol = [0.38, 0.41, 0.45, 1.0];
+    const concreteRiserCol = [0.31, 0.34, 0.38, 1.0];
     const vipFloorCol = [0.22, 0.17, 0.13, 1.0];
     const vipCarpetCol = [0.30, 0.13, 0.15, 1.0];
     const vipGoldTrimCol = [0.86, 0.70, 0.38, 1.0];
@@ -94,12 +95,8 @@ class StandMixinHolder {
         };
         const panCol = isVip ? vipPair.pan : secColPair.pan;
         const backCol = isVip ? vipPair.back : secColPair.back;
-        const secTreadCol = isVip
-          ? concreteStepCol
-          : [Math.max(0.04, panCol[0] * 0.78), Math.max(0.04, panCol[1] * 0.78), Math.max(0.05, panCol[2] * 0.78), 1.0];
-        const secRiserCol = isVip
-          ? concreteRiserCol
-          : [Math.max(0.04, panCol[0] * 0.72), Math.max(0.04, panCol[1] * 0.72), Math.max(0.05, panCol[2] * 0.72), 1.0];
+        const secTreadCol = concreteStepCol;
+        const secRiserCol = concreteRiserCol;
 
         const sDeg = sec.startAngleDeg;
         const eDeg = sec.endAngleDeg;
@@ -150,9 +147,97 @@ class StandMixinHolder {
         const secRailCol = handrailCol;
 
         if ((sec.fillType || tier.defaultFillType) === 'solid-wall') {
-          // 实体山墙 / 机房：用实体块填满整个看台区域，不生成台阶与座椅
-          const wallCol = [0.27, 0.30, 0.36, 1.0];
-          const wallTopCol = [0.20, 0.23, 0.29, 1.0];
+          // 实体山墙 / 机房：灰白色建筑墙体 + 规则窗户（不生成台阶与座椅）
+          const wallCol = [0.84, 0.85, 0.87, 1.0];
+          const wallTopCol = [0.76, 0.78, 0.81, 1.0];
+          const frameCol = [0.34, 0.37, 0.42, 1.0];
+          const glassCol = [0.18, 0.27, 0.38, 1.0];
+          const sillCol = [0.68, 0.70, 0.74, 1.0];
+          const wallH = Math.max(1.0, topElev - baseElev);
+          const winRows = wallH >= 3.2 ? Math.min(3, Math.floor(wallH / 3.2)) : (wallH >= 1.8 ? 1 : 0);
+
+          const addWindowWallFace = (ax, az, bx, bz, outNx, outNz, flipFacing) => {
+            const faceLen = Math.hypot(bx - ax, bz - az);
+            if (winRows <= 0 || faceLen < 1.8) return;
+            const winCols = Math.max(1, Math.floor(faceLen / 3.4));
+            const cellW = faceLen / winCols;
+            const winW = Math.min(2.1, cellW * 0.56);
+            const cellH = wallH / winRows;
+            const winH = Math.min(2.1, cellH * 0.52);
+            const ux = (bx - ax) / faceLen;
+            const uz = (bz - az) / faceLen;
+            const fxOff = outNx * 0.028;
+            const fzOff = outNz * 0.028;
+            const gxOff = outNx * 0.048;
+            const gzOff = outNz * 0.048;
+
+            for (let r = 0; r < winRows; r++) {
+              const cy = baseElev + (r + 0.52) * cellH;
+              const yBot = cy - winH * 0.5;
+              const yTop = cy + winH * 0.5;
+              const fBot = yBot - 0.10;
+              const fTop = yTop + 0.10;
+              for (let c = 0; c < winCols; c++) {
+                const midS = (c + 0.5) * cellW;
+                const hw = winW * 0.5;
+                const fw = hw + 0.10;
+                const w0x = ax + ux * (midS - fw);
+                const w0z = az + uz * (midS - fw);
+                const w1x = ax + ux * (midS + fw);
+                const w1z = az + uz * (midS + fw);
+                const g0x = ax + ux * (midS - hw);
+                const g0z = az + uz * (midS - hw);
+                const g1x = ax + ux * (midS + hw);
+                const g1z = az + uz * (midS + hw);
+
+                if (flipFacing) {
+                  solid.addQuad(
+                    { x: w1x + fxOff, y: fBot, z: w1z + fzOff },
+                    { x: w0x + fxOff, y: fBot, z: w0z + fzOff },
+                    { x: w0x + fxOff, y: fTop, z: w0z + fzOff },
+                    { x: w1x + fxOff, y: fTop, z: w1z + fzOff },
+                    frameCol
+                  );
+                  solid.addQuad(
+                    { x: g1x + gxOff, y: yBot, z: g1z + gzOff },
+                    { x: g0x + gxOff, y: yBot, z: g0z + gzOff },
+                    { x: g0x + gxOff, y: yTop, z: g0z + gzOff },
+                    { x: g1x + gxOff, y: yTop, z: g1z + gzOff },
+                    glassCol
+                  );
+                  solid.addQuad(
+                    { x: w1x + gxOff, y: fBot - 0.06, z: w1z + gzOff },
+                    { x: w0x + gxOff, y: fBot - 0.06, z: w0z + gzOff },
+                    { x: w0x + gxOff, y: fBot, z: w0z + gzOff },
+                    { x: w1x + gxOff, y: fBot, z: w1z + gzOff },
+                    sillCol
+                  );
+                } else {
+                  solid.addQuad(
+                    { x: w0x + fxOff, y: fBot, z: w0z + fzOff },
+                    { x: w0x + fxOff, y: fTop, z: w0z + fzOff },
+                    { x: w1x + fxOff, y: fTop, z: w1z + fzOff },
+                    { x: w1x + fxOff, y: fBot, z: w1z + fzOff },
+                    frameCol
+                  );
+                  solid.addQuad(
+                    { x: g0x + gxOff, y: yBot, z: g0z + gzOff },
+                    { x: g0x + gxOff, y: yTop, z: g0z + gzOff },
+                    { x: g1x + gxOff, y: yTop, z: g1z + gzOff },
+                    { x: g1x + gxOff, y: yBot, z: g1z + gzOff },
+                    glassCol
+                  );
+                  solid.addQuad(
+                    { x: w0x + gxOff, y: fBot - 0.06, z: w0z + gzOff },
+                    { x: w0x + gxOff, y: fBot, z: w0z + gzOff },
+                    { x: w1x + gxOff, y: fBot, z: w1z + gzOff },
+                    { x: w1x + gxOff, y: fBot - 0.06, z: w1z + gzOff },
+                    sillCol
+                  );
+                }
+              }
+            }
+          };
 
           for (let a = 0; a < rawAngles.length - 1; a++) {
             const deg1 = rawAngles[a];
@@ -173,7 +258,7 @@ class StandMixinHolder {
               wallTopCol,
               { x: 0, y: 1, z: 0 }
             );
-            // 内侧立面
+            // 内侧立面 + 窗户
             solid.addQuad(
               { x: i1.inX, y: baseElev, z: i1.inZ },
               { x: i1.inX, y: topElev, z: i1.inZ },
@@ -181,7 +266,11 @@ class StandMixinHolder {
               { x: i2.inX, y: baseElev, z: i2.inZ },
               wallCol
             );
-            // 外侧立面
+            const inNx = -(i1.nx + i2.nx) * 0.5;
+            const inNz = -(i1.nz + i2.nz) * 0.5;
+            addWindowWallFace(i1.inX, i1.inZ, i2.inX, i2.inZ, inNx, inNz, false);
+
+            // 外侧立面 + 窗户
             solid.addQuad(
               { x: o1.outX, y: baseElev, z: o1.outZ },
               { x: o2.outX, y: baseElev, z: o2.outZ },
@@ -189,6 +278,9 @@ class StandMixinHolder {
               { x: o1.outX, y: topElev, z: o1.outZ },
               wallCol
             );
+            const outNx = (o1.nx + o2.nx) * 0.5;
+            const outNz = (o1.nz + o2.nz) * 0.5;
+            addWindowWallFace(o1.outX, o1.outZ, o2.outX, o2.outZ, outNx, outNz, true);
           }
 
           // 分区两端封边
@@ -770,7 +862,7 @@ class StandMixinHolder {
           if (usableArc <= 0.35) return;
 
           const seatsInRow = Math.max(1, Math.floor(usableArc / stepUnitW));
-          const seatWFactor = 0.98;
+          const seatWFactor = 0.82;
           const seatDepthM = Math.min(0.48, rowPitch * 0.56);
           const seatRowElev = isVip ? baseElev : (baseElev + (r - 1) * riserH);
 
@@ -791,8 +883,8 @@ class StandMixinHolder {
             const pB = runPts[segIdx + 1];
             const seatDeg = pA.deg + (pB.deg - pA.deg) * localT;
 
-            // Skip seats inside carved Vomitory opening
-            if (hasVom && vomEndRow >= vomStartRow && r >= vomStartRow && r <= vomEndRow && seatDeg >= vomStartDeg && seatDeg <= vomEndDeg) {
+            // Skip seats inside carved Vomitory opening (raw center check)
+            if (hasVom && ((vomEndRow >= vomStartRow && r >= vomStartRow && r <= vomEndRow) || (isFrontConnected && r === 1)) && seatDeg >= vomStartDeg && seatDeg <= vomEndDeg) {
               continue;
             }
 
@@ -819,6 +911,23 @@ class StandMixinHolder {
               seatZ = exactPt.z;
               ptNx = exactPt.nx;
               ptNz = exactPt.nz;
+            }
+
+            // Skip edge seats whose physical half-width + railing clearance overlaps the Vomitory cutout
+            if (hasVom && ((vomEndRow >= vomStartRow && r >= vomStartRow && r <= vomEndRow) || (isFrontConnected && r === 1))) {
+              const halfClearanceM = (seatSpacing * seatWFactor) * 0.52 + 0.16;
+              const checkFrac = totalRows > 1 ? (r - 0.5) / totalRows : 0.5;
+              const vL = evalTierPoint(this.venue, tierIndex, vomStartDeg, checkFrac, sec.customRadialDepth);
+              const vR = evalTierPoint(this.venue, tierIndex, vomEndDeg, checkFrac, sec.customRadialDepth);
+              const vx = vR.x - vL.x;
+              const vz = vR.z - vL.z;
+              const vLen = Math.hypot(vx, vz);
+              if (vLen > 1e-4) {
+                const proj = ((seatX - vL.x) * vx + (seatZ - vL.z) * vz) / vLen;
+                if (proj >= -halfClearanceM && proj <= vLen + halfClearanceM) {
+                  continue;
+                }
+              }
             }
 
             let fx, fz;
@@ -1335,6 +1444,113 @@ class StandMixinHolder {
     addPitRail(ptL_in, yFront, ptL_out, yBack);
     addPitRail(ptR_in, yFront, ptR_out, yBack);
     addPitRail(ptL_out, yBack, ptR_out, yBack);
+  }
+
+  buildTierInnerRibbonScreens(solid, screens, ribbonLayers) {
+    const tiers = (this.venue && this.venue.standTiers) || [];
+    if (!tiers.length) return;
+
+    const cornerAngles = getInfieldCornerTransitionAngles(this.venue);
+    const housingCol = [0.06, 0.08, 0.11, 1.0];
+
+    tiers.forEach((tier, tierIndex) => {
+      const cfg = resolveTierRibbonScreenConfig(tier, this.venue);
+      if (!cfg.enabled) return;
+
+      const tierSelfMorphed = isConcentricMorphTier(tier);
+      const baseElev = tier.baseElevation || 1.0;
+      const screenTopY = baseElev >= cfg.height + 0.15 ? (baseElev - 0.02) : (Math.max(0.10, baseElev - cfg.height * 0.5) + cfg.height);
+      const screenBotY = screenTopY - cfg.height;
+
+      const rgb = parseHexRgb(cfg.color) || { r: 56, g: 189, b: 248 };
+      const bright = cfg.brightness;
+      const neonCol = [
+        Math.min(1.0, (rgb.r / 255) * bright),
+        Math.min(1.0, (rgb.g / 255) * bright),
+        Math.min(1.0, (rgb.b / 255) * bright),
+        1.0
+      ];
+
+      const useTexturedLayer = cfg.style !== 'solid-neon' && Array.isArray(ribbonLayers) && typeof screens.constructor === 'function';
+      const layerBuilder = useTexturedLayer ? new screens.constructor(256) : null;
+      const unitLen = Math.max(4.0, cfg.height * 8.0);
+      let hasRibbonGeo = false;
+
+      // Continuous 0° ~ 360° inner ring with no gaps between sectors
+      const rawAngles = this.buildSectorAngleList(0, 360, cornerAngles, null, tierSelfMorphed, tierIndex);
+      let uCursor = 0;
+
+      for (let a = 0; a < rawAngles.length - 1; a++) {
+        const deg1 = rawAngles[a];
+        const deg2 = rawAngles[a + 1];
+        if (deg2 - deg1 < 0.04) continue;
+
+        const p1 = evalTierPoint(this.venue, tierIndex, deg1, 0);
+        const p2 = evalTierPoint(this.venue, tierIndex, deg2, 0);
+        const inNx1 = -p1.nx, inNz1 = -p1.nz;
+        const inNx2 = -p2.nx, inNz2 = -p2.nz;
+
+        const hOff = 0.04;
+        const sOff = 0.075;
+        const h1x = p1.inX + inNx1 * hOff, h1z = p1.inZ + inNz1 * hOff;
+        const h2x = p2.inX + inNx2 * hOff, h2z = p2.inZ + inNz2 * hOff;
+        const s1x = p1.inX + inNx1 * sOff, s1z = p1.inZ + inNz1 * sOff;
+        const s2x = p2.inX + inNx2 * sOff, s2z = p2.inZ + inNz2 * sOff;
+
+        // Dark structural backing housing
+        solid.addQuad(
+          { x: h1x, y: screenBotY - 0.04, z: h1z },
+          { x: h1x, y: screenTopY + 0.04, z: h1z },
+          { x: h2x, y: screenTopY + 0.04, z: h2z },
+          { x: h2x, y: screenBotY - 0.04, z: h2z },
+          housingCol
+        );
+
+        if (layerBuilder && typeof layerBuilder.addTexturedQuad === 'function') {
+          const segLen = Math.hypot(s2x - s1x, s2z - s1z);
+          const uNext = uCursor + segLen / unitLen;
+          const dirX = (s2x - s1x) / Math.max(1e-5, segLen);
+          const dirZ = (s2z - s1z) / Math.max(1e-5, segLen);
+          const avgInNx = (inNx1 + inNx2) * 0.5;
+          const avgInNz = (inNz1 + inNz2) * 0.5;
+          const textRightDot = dirX * avgInNz + dirZ * (-avgInNx);
+          if (textRightDot >= 0) {
+            layerBuilder.addTexturedQuad(
+              { x: s1x, y: screenBotY, z: s1z },
+              { x: s1x, y: screenTopY, z: s1z },
+              { x: s2x, y: screenTopY, z: s2z },
+              { x: s2x, y: screenBotY, z: s2z },
+              uCursor, 1, uNext, 0,
+              [1, 1, 1, 1]
+            );
+          } else {
+            layerBuilder.addTexturedQuad(
+              { x: s2x, y: screenBotY, z: s2z },
+              { x: s2x, y: screenTopY, z: s2z },
+              { x: s1x, y: screenTopY, z: s1z },
+              { x: s1x, y: screenBotY, z: s1z },
+              uCursor, 1, uNext, 0,
+              [1, 1, 1, 1]
+            );
+          }
+          uCursor = uNext;
+          hasRibbonGeo = true;
+        } else {
+          const target = screens || solid;
+          target.addQuad(
+            { x: s1x, y: screenBotY, z: s1z },
+            { x: s1x, y: screenTopY, z: s1z },
+            { x: s2x, y: screenTopY, z: s2z },
+            { x: s2x, y: screenBotY, z: s2z },
+            neonCol
+          );
+        }
+      }
+
+      if (layerBuilder && hasRibbonGeo) {
+        ribbonLayers.push({ tierLevel: tier.level || (tierIndex + 1), cfg, builder: layerBuilder });
+      }
+    });
   }
 
 }

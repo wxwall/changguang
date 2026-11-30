@@ -219,16 +219,27 @@ function evalTierPoint(venue, tierIndex, angleDeg, rowFrac, customRadialDepth) {
   );
 
   const majorHalfRadius = Math.max(infield.length || 105, infield.width || 68) / 2;
+  const minorHalfRadius = Math.min(infield.length || 105, infield.width || 68) / 2;
+  const axisDiff = Math.max(0, majorHalfRadius - minorHalfRadius);
 
   let cumulativeOffset = 0;
   let prevOuterMorph = 0;
+  let prevOuterRadiusDelta = 0;
   for (let i = 0; i < tierIndex; i++) {
     const t = tiers[i] || {};
-    cumulativeOffset += (t.innerOffset || 0) + (t.radialDepth || 20);
+    const tDepth = (t.radialDepth !== undefined && t.radialDepth !== null ? Number(t.radialDepth) : 20);
+    const tDIn = cumulativeOffset + (t.innerOffset || 0);
+    cumulativeOffset += (t.innerOffset || 0) + tDepth;
     if (isConcentricMorphTier(t)) {
       prevOuterMorph = Math.max(0, Math.min(1, t.concentricMorph || 0));
+      const rInPrev = Math.hypot(p0.x + tDIn * p0.nx, p0.z + tDIn * p0.nz);
+      const endWPrev = axisDiff > 1e-3 ? Math.max(0, Math.min(1, (rInPrev - (minorHalfRadius + tDIn)) / axisDiff)) : 0;
+      const sideBoostPrev = Math.max(tDepth * 0.35, axisDiff * 0.35) * (1 - endWPrev);
+      const endPullPrev = tDepth * 0.48 * endWPrev;
+      prevOuterRadiusDelta = (sideBoostPrev - endPullPrev) * prevOuterMorph;
     } else {
       prevOuterMorph = 0;
+      prevOuterRadiusDelta = 0;
     }
   }
 
@@ -254,7 +265,7 @@ function evalTierPoint(venue, tierIndex, angleDeg, rowFrac, customRadialDepth) {
   let inZ = rectInZ;
   if (innerMorph > 1e-6) {
     const rLenIn = Math.hypot(rectInX, rectInZ) || 1;
-    const circInR = majorHalfRadius + dIn;
+    const circInR = majorHalfRadius + dIn + prevOuterRadiusDelta;
     const circInX = (rectInX / rLenIn) * circInR;
     const circInZ = (rectInZ / rLenIn) * circInR;
     inX = rectInX * (1 - innerMorph) + circInX * innerMorph;
@@ -265,15 +276,18 @@ function evalTierPoint(venue, tierIndex, angleDeg, rowFrac, customRadialDepth) {
   let outZ = rectOutZ;
   if (outerMorph > 1e-6) {
     const rLenOut = Math.hypot(rectOutX, rectOutZ) || 1;
-    // Exact STADIACAD concentric-circle outer radius: expands 1:1 with radialDepth (dOut = dIn + horizontalDepth)
-    const circOutR = majorHalfRadius + dOut;
+    const rLenInBase = Math.hypot(rectInX, rectInZ) || 1;
+    const endWeight = axisDiff > 1e-3 ? Math.max(0, Math.min(1, (rLenInBase - (minorHalfRadius + dIn)) / axisDiff)) : 0;
+    const sideBoost = Math.max(horizontalDepth * 0.35, axisDiff * 0.35) * (1 - endWeight);
+    const endPull = horizontalDepth * 0.48 * endWeight;
+    const circOutR = majorHalfRadius + dOut + (sideBoost - endPull) * outerMorph;
     const circOutX = (rectOutX / rLenOut) * circOutR;
     const circOutZ = (rectOutZ / rLenOut) * circOutR;
     outX = rectOutX * (1 - outerMorph) + circOutX * outerMorph;
     outZ = rectOutZ * (1 - outerMorph) + circOutZ * outerMorph;
 
     // Defensive non-inversion guard for sharp corners with very small radialDepth
-    const minGuard = Math.max(1.2, Math.min(horizontalDepth * 0.5, (tier.defaultRowPitch || 0.85) * 2));
+    const minGuard = Math.max(4.0, Math.min(horizontalDepth * 0.45, (tier.defaultRowPitch || 0.85) * 6));
     const projOut = (outX - inX) * p0.nx + (outZ - inZ) * p0.nz;
     if (projOut < minGuard) {
       const push = minGuard - projOut;
@@ -1293,6 +1307,67 @@ function calculateSeatSightline(venue, selection, viewMode) {
   };
 }
 
+const VALID_RIBBON_STYLES = ['sponsor-loop', 'score-ticker', 'club-crest', 'solid-neon'];
+
+/**
+ * Resolves StandTier inner fascia / ribbon screen config with full backward compatibility
+ * for both nested (`fasciaScreen` / `innerRibbonScreen`) and flat alias properties.
+ */
+function resolveTierRibbonScreenConfig(tier, venue) {
+  const t = tier || {};
+  const nested = (t.fasciaScreen && typeof t.fasciaScreen === 'object')
+    ? t.fasciaScreen
+    : ((t.innerRibbonScreen && typeof t.innerRibbonScreen === 'object') ? t.innerRibbonScreen : {});
+  const altNested = (t.innerRibbonScreen && typeof t.innerRibbonScreen === 'object')
+    ? t.innerRibbonScreen
+    : ((t.fasciaScreen && typeof t.fasciaScreen === 'object') ? t.fasciaScreen : {});
+
+  const pick = (nestedKey, aliasKeys) => {
+    if (nested[nestedKey] !== undefined && nested[nestedKey] !== null) return nested[nestedKey];
+    if (altNested[nestedKey] !== undefined && altNested[nestedKey] !== null) return altNested[nestedKey];
+    for (let i = 0; i < aliasKeys.length; i++) {
+      const k = aliasKeys[i];
+      if (t[k] !== undefined && t[k] !== null) return t[k];
+    }
+    return undefined;
+  };
+
+  const rawEnabled = pick('enabled', ['innerRibbonScreenEnabled', 'fasciaScreenEnabled']);
+  const enabled = Boolean(rawEnabled);
+
+  const rawHeight = pick('height', ['innerRibbonScreenHeight', 'fasciaScreenHeight']);
+  const numHeight = Number(rawHeight);
+  const height = (rawHeight !== undefined && rawHeight !== '' && Number.isFinite(numHeight))
+    ? Math.max(0.4, Math.min(2.5, numHeight))
+    : 0.9;
+
+  const rawBrightness = pick('brightness', ['innerRibbonScreenBrightness', 'fasciaScreenBrightness']);
+  const numBrightness = Number(rawBrightness);
+  const brightness = (rawBrightness !== undefined && rawBrightness !== '' && Number.isFinite(numBrightness))
+    ? Math.max(0.2, Math.min(3.0, numBrightness))
+    : 1.0;
+
+  const rawStyle = pick('style', ['innerRibbonScreenStyle', 'fasciaScreenStyle']);
+  const style = VALID_RIBBON_STYLES.includes(rawStyle) ? rawStyle : 'sponsor-loop';
+
+  const rawColor = pick('color', ['innerRibbonScreenColor', 'fasciaScreenColor']);
+  const color = (typeof rawColor === 'string' && rawColor.trim()) ? rawColor.trim() : '#38BDF8';
+
+  const rawCustomText = pick('customText', ['innerRibbonScreenCustomText', 'fasciaScreenCustomText']);
+  const customText = (typeof rawCustomText === 'string' && rawCustomText.trim())
+    ? rawCustomText.trim()
+    : ((venue && (venue.shortLabel || venue.name)) ? '' : '');
+
+  return {
+    enabled,
+    height,
+    brightness,
+    style,
+    color,
+    customText
+  };
+}
+
 module.exports = {
   DEG2RAD,
   RAD2DEG,
@@ -1318,5 +1393,6 @@ module.exports = {
   getTierSaddleConfig,
   getTierSaddleDrop,
   getSaddleOffset,
-  getEffectiveTierRows
+  getEffectiveTierRows,
+  resolveTierRibbonScreenConfig
 };
