@@ -189,7 +189,7 @@ class CanopyMixinHolder {
   buildStadiumCanopyBirdOutline(alpha, wire) {
     const ctx = this._createCanopyContext();
     if (!ctx) return;
-    const { ringAngles, isAngleDeleted, evalRoofCrossSection, rr, rg, rb, trussRibCount } = ctx;
+    const { ringAngles, isAngleDeleted, evalRoofCrossSection, rr, rg, rb } = ctx;
 
     // Very faint translucent tint so stands & infield remain 100% clearly visible
     const ghostCol = [
@@ -204,7 +204,10 @@ class CanopyMixinHolder {
       Math.min(1.0, rb * 0.9 + 0.42),
       0.85
     ];
-    const ribStep = Math.max(1, Math.round((ringAngles.length - 1) / Math.min(36, trussRibCount)));
+
+    const hasWire = Boolean(wire && typeof wire.addLine === 'function');
+    const arcs = [];
+    let currentArc = null;
 
     for (let i = 0; i < ringAngles.length - 1; i++) {
       const deg1 = ringAngles[i];
@@ -222,15 +225,83 @@ class CanopyMixinHolder {
       if (alpha) {
         alpha.addQuad(in1, out1, out2, in2, ghostCol, { x: 0, y: 1, z: 0 });
       }
-      if (wire && typeof wire.addLine === 'function') {
+      if (hasWire) {
         wire.addLine(in1, in2, lineCol);
         wire.addLine(out1, out2, lineCol);
-        if (i % ribStep === 0 || isAngleDeleted(deg1 - 5e-5)) {
-          wire.addLine(in1, out1, lineCol);
+
+        const outerLen = Math.hypot(c2.xOut - c1.xOut, c2.zOut - c1.zOut);
+        if (!currentArc || Math.abs(deg1 - currentArc.endDeg) > 1e-4) {
+          currentArc = {
+            startDeg: deg1,
+            endDeg: deg2,
+            closed: false,
+            totalOuterLen: 0,
+            segments: []
+          };
+          arcs.push(currentArc);
         }
-        if (isAngleDeleted(deg2 + 5e-5)) {
-          wire.addLine(in2, out2, lineCol);
+        currentArc.segments.push({
+          deg1,
+          deg2,
+          cumStart: currentArc.totalOuterLen,
+          cumEnd: currentArc.totalOuterLen + outerLen
+        });
+        currentArc.totalOuterLen += outerLen;
+        currentArc.endDeg = deg2;
+      }
+    }
+
+    if (!hasWire || arcs.length === 0) return;
+
+    // Merge wrap-around arc across 360 -> 0 so seam spacing is seamless
+    if (arcs.length === 1 && Math.abs(arcs[0].startDeg) < 1e-4 && Math.abs(arcs[0].endDeg - 360) < 1e-4) {
+      arcs[0].closed = true;
+    } else if (
+      arcs.length > 1
+      && Math.abs(arcs[0].startDeg) < 1e-4
+      && Math.abs(arcs[arcs.length - 1].endDeg - 360) < 1e-4
+    ) {
+      const firstArc = arcs.shift();
+      const lastArc = arcs[arcs.length - 1];
+      const offset = lastArc.totalOuterLen;
+      for (let j = 0; j < firstArc.segments.length; j++) {
+        const seg = firstArc.segments[j];
+        lastArc.segments.push({
+          deg1: seg.deg1,
+          deg2: seg.deg2,
+          cumStart: seg.cumStart + offset,
+          cumEnd: seg.cumEnd + offset
+        });
+      }
+      lastArc.totalOuterLen += firstArc.totalOuterLen;
+      lastArc.endDeg = firstArc.endDeg;
+    }
+
+    // Space radial ribs by equal arc length along the outer perimeter (~5.2m step, ~72-96 ribs on full stadium)
+    const stepOutTarget = 5.2;
+    for (let a = 0; a < arcs.length; a++) {
+      const arc = arcs[a];
+      const segs = arc.segments;
+      if (segs.length === 0 || arc.totalOuterLen < 1e-4) continue;
+
+      const count = Math.max(1, Math.round(arc.totalOuterLen / stepOutTarget));
+      const stepOut = arc.totalOuterLen / count;
+      const sampleEnd = arc.closed ? count - 1 : count;
+      let segIdx = 0;
+
+      for (let s = 0; s <= sampleEnd; s++) {
+        const d = s * stepOut;
+        while (segIdx < segs.length - 1 && d > segs[segIdx].cumEnd + 1e-9) {
+          segIdx++;
         }
+        const seg = segs[segIdx];
+        const segLen = seg.cumEnd - seg.cumStart;
+        const t = segLen > 1e-9 ? Math.max(0, Math.min(1, (d - seg.cumStart) / segLen)) : 0;
+        const deg = seg.deg1 + (seg.deg2 - seg.deg1) * t;
+        const c = evalRoofCrossSection(deg);
+        const inPt = { x: c.xIn, y: c.yTop + c.rise, z: c.zIn };
+        const outPt = { x: c.xOut, y: c.yTop, z: c.zOut };
+        wire.addLine(inPt, outPt, lineCol);
       }
     }
   }

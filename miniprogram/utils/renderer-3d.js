@@ -52,17 +52,26 @@ const VERTEX_SHADER = `
   attribute vec3 aInstBackCol;
   uniform mat4 uMVP;
   uniform float uIsInstancedSeat;
+  uniform vec3 uCamEye;
+  uniform float uZoomLevel;
   varying vec3 vNormal;
   varying vec4 vColor;
   varying vec3 vWorldPos;
   varying vec2 vUv;
   varying vec3 vSeatFlatCol;
   varying float vIsSeat;
+  varying float vCamDist;
 
   void main() {
     vUv = aUv;
     if (uIsInstancedSeat > 0.5) {
-      vec3 localPos = vec3(aPosition.x * aInstPosWidth.w, aPosition.y, aPosition.z * aInstDirDepth.z);
+      float seatDist = length(aInstPosWidth.xyz - uCamEye) / max(1.0, uZoomLevel);
+      float seatExpand = smoothstep(22.0, 78.0, seatDist);
+      vec3 localPos = vec3(
+        aPosition.x * aInstPosWidth.w * mix(1.0, 1.20, seatExpand),
+        aPosition.y * mix(1.0, 0.72, seatExpand) + 0.02 * seatExpand,
+        aPosition.z * aInstDirDepth.z * mix(1.0, 1.45, seatExpand)
+      );
       float fx = aInstDirDepth.x;
       float fz = aInstDirDepth.y;
       float rx = -fz;
@@ -72,16 +81,18 @@ const VERTEX_SHADER = `
         localPos.y,
         localPos.x * rz + localPos.z * fz
       );
-      vNormal = vec3(
+      vec3 rawNormal = vec3(
         aNormal.x * rx + aNormal.z * fx,
         aNormal.y,
         aNormal.x * rz + aNormal.z * fz
       );
+      vNormal = mix(rawNormal, vec3(0.0, 1.0, 0.0), seatExpand * 0.85);
       vec3 tint = aColor.a < 0.5 ? vec3(1.0) : (aColor.a < 1.5 ? aInstPanCol : aInstBackCol);
       vColor = vec4(aColor.rgb * tint, 1.0);
       vSeatFlatCol = aInstPanCol * 0.94;
       vIsSeat = 1.0;
       vWorldPos = worldPos;
+      vCamDist = length(worldPos - uCamEye);
       gl_Position = uMVP * vec4(worldPos, 1.0);
       return;
     }
@@ -90,18 +101,24 @@ const VERTEX_SHADER = `
     vSeatFlatCol = aColor.rgb;
     vIsSeat = 0.0;
     vWorldPos = aPosition;
+    vCamDist = length(aPosition - uCamEye);
     gl_Position = uMVP * vec4(aPosition, 1.0);
   }
 `;
 
 const FRAGMENT_SHADER = `
+  #ifdef GL_FRAGMENT_PRECISION_HIGH
+  precision highp float;
+  #else
   precision mediump float;
+  #endif
   varying vec3 vNormal;
   varying vec4 vColor;
   varying vec3 vWorldPos;
   varying vec2 vUv;
   varying vec3 vSeatFlatCol;
   varying float vIsSeat;
+  varying float vCamDist;
   uniform float uTime;
   uniform float uIsUnlit;
   uniform float uUseTex;
@@ -133,10 +150,9 @@ const FRAGMENT_SHADER = `
     float wrap = max(0.0, (dot(norm, normalize(vec3(0.24, 0.94, 0.24))) + 0.65) / 1.65);
     float baseLighting = 0.68 + 0.18 * hemi + 0.12 * wrap;
     // Attenuate high-frequency normal contrast and seat sub-part contrast by zoom-adjusted distance to suppress moiré without losing zoom-in detail
-    float camDist = length(vWorldPos - uCamEye);
-    float effectiveDist = camDist / max(1.0, uZoomLevel);
-    float distFade = smoothstep(55.0, 140.0, effectiveDist);
-    float lighting = mix(baseLighting, 0.86, distFade * (vIsSeat > 0.5 ? 0.92 : 0.55));
+    float effectiveDist = vCamDist / max(1.0, uZoomLevel);
+    float distFade = smoothstep(22.0, 78.0, effectiveDist);
+    float lighting = mix(baseLighting, 0.86, distFade * (vIsSeat > 0.5 ? 0.95 : 0.85));
     vec3 surfaceRgb = vIsSeat > 0.5 ? mix(vColor.rgb, vSeatFlatCol, distFade) : vColor.rgb;
 
     if (uLightsOff > 0.5) {
@@ -575,9 +591,12 @@ class Renderer3D {
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, texW, texH, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      if (typeof gl.generateMipmap === 'function') {
+        gl.generateMipmap(gl.TEXTURE_2D);
+      }
       gl.bindTexture(gl.TEXTURE_2D, null);
 
       this.ledTexture = tex;
@@ -701,9 +720,12 @@ class Renderer3D {
         gl.bindTexture(gl.TEXTURE_2D, tex);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        if (typeof gl.generateMipmap === 'function') {
+          gl.generateMipmap(gl.TEXTURE_2D);
+        }
         gl.bindTexture(gl.TEXTURE_2D, null);
         return tex;
       } catch (e) {

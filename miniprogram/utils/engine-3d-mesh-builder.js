@@ -600,35 +600,98 @@ class MeshBuilder {
   }
 
   static createSeatSimplePrototype() {
-    const proto = new MeshBuilder(16);
+    const proto = new MeshBuilder(60);
     const hw = 0.495;
     const topHw = hw * 0.94;
     const hd = 0.49;
+    const botY = 0.04;
     const panFrontY = 0.31;
     const panBackY = 0.28;
     const backTopY = 0.78;
-    const pFLx = -hw, pFLz = hd;
-    const pFRx = hw, pFRz = hd;
-    const pBRx = hw, pBRz = -hd * 0.72;
-    const pBLx = -hw, pBLz = -hd * 0.72;
-    const bTLx = -topHw, bTLz = -hd * 0.88;
-    const bTRx = topHw, bTRz = -hd * 0.88;
+    const zFront = hd;
+    const zBackFront = -hd * 0.56;
+    const zBackRear = -hd * 0.94;
 
-    // 1. Seat pan top (6 verts, part=1.0)
-    proto._writeVCQuadRaw(
-      pBLx, panBackY, pBLz, 0.93, 0.93, 0.93, 1.0,
-      pFLx, panFrontY, pFLz, 1.02, 1.02, 1.02, 1.0,
-      pFRx, panFrontY, pFRz, 1.02, 1.02, 1.02, 1.0,
-      pBRx, panBackY, pBRz, 0.93, 0.93, 0.93, 1.0,
-      0, 1, 0
+    // 1. Seat pan top (part=1.0)
+    proto._writeQuadRaw(
+      -hw, panBackY, zBackFront,
+      -hw, panFrontY, zFront,
+      hw, panFrontY, zFront,
+      hw, panBackY, zBackFront,
+      0, 1, 0,
+      0.98, 0.98, 0.98, 1.0
     );
-    // 2. Backrest front (6 verts, part=2.0)
-    proto._writeVCQuadRaw(
-      pBLx, panBackY, pBLz, 0.91, 0.91, 0.91, 2.0,
-      pBRx, panBackY, pBRz, 0.91, 0.91, 0.91, 2.0,
-      bTRx, backTopY, bTRz, 1.02, 1.02, 1.02, 2.0,
-      bTLx, backTopY, bTLz, 1.02, 1.02, 1.02, 2.0,
-      0, 0.82, 0.55
+    // 2. Seat pan front skirt (part=1.0)
+    proto._writeQuadRaw(
+      -hw, botY, zFront,
+      -hw, panFrontY, zFront,
+      hw, panFrontY, zFront,
+      hw, botY, zFront,
+      0, 0, 1,
+      0.86, 0.86, 0.86, 1.0
+    );
+    // 3. Seat pan left side (planar quad, part=1.0)
+    proto._writeQuadRaw(
+      -hw, botY, zBackFront,
+      -hw, panBackY, zBackFront,
+      -hw, panFrontY, zFront,
+      -hw, botY, zFront,
+      -1, 0, 0,
+      0.88, 0.88, 0.88, 1.0
+    );
+    // 4. Seat pan right side (planar quad, part=1.0)
+    proto._writeQuadRaw(
+      hw, botY, zFront,
+      hw, panFrontY, zFront,
+      hw, panBackY, zBackFront,
+      hw, botY, zBackFront,
+      1, 0, 0,
+      0.88, 0.88, 0.88, 1.0
+    );
+    // 5. Backrest front (part=2.0, separated from rear by 0.38*hd real thickness)
+    proto._writeQuadRaw(
+      -hw, panBackY, zBackFront,
+      hw, panBackY, zBackFront,
+      topHw, backTopY, zBackFront,
+      -topHw, backTopY, zBackFront,
+      0, 0.35, 0.94,
+      0.96, 0.96, 0.96, 2.0
+    );
+    // 6. Backrest rear (part=2.0)
+    proto._writeQuadRaw(
+      hw, botY, zBackRear,
+      -hw, botY, zBackRear,
+      -topHw, backTopY, zBackRear,
+      topHw, backTopY, zBackRear,
+      0, 0.15, -0.98,
+      0.84, 0.84, 0.84, 2.0
+    );
+    // 7. Backrest top crest (part=2.0)
+    proto._writeQuadRaw(
+      -topHw, backTopY, zBackFront,
+      topHw, backTopY, zBackFront,
+      topHw, backTopY, zBackRear,
+      -topHw, backTopY, zBackRear,
+      0, 1, 0,
+      0.94, 0.94, 0.94, 2.0
+    );
+    // 8. Backrest left side (planar quad, part=2.0)
+    proto._writeQuadRaw(
+      -hw, botY, zBackRear,
+      -topHw, backTopY, zBackRear,
+      -topHw, backTopY, zBackFront,
+      -hw, botY, zBackFront,
+      -1, 0, 0,
+      0.86, 0.86, 0.86, 2.0
+    );
+    // 9. Backrest right side (planar quad, part=2.0)
+    proto._writeQuadRaw(
+      hw, botY, zBackFront,
+      topHw, backTopY, zBackFront,
+      topHw, backTopY, zBackRear,
+      hw, botY, zBackRear,
+      1, 0, 0,
+      0.86, 0.86, 0.86, 2.0
     );
     return proto;
   }
