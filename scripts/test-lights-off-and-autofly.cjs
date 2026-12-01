@@ -89,6 +89,7 @@ function createMockGL() {
     vertexAttribPointer: () => {},
     drawArrays: () => {},
     uniform1f: (loc, v) => { uniforms[locNames.get(loc)] = v; },
+    uniform2f: (loc, x, y) => { uniforms[locNames.get(loc)] = [x, y]; },
     uniform3f: (loc, x, y, z) => { uniforms[locNames.get(loc)] = [x, y, z]; },
     uniformMatrix4fv: () => {}
   };
@@ -123,32 +124,48 @@ console.log('--- 2. Testing Renderer3D Lights-Off Mode (Concert vs Sports) ---')
 
   const offConcertScreenCount = r3d.screenBuffers ? r3d.screenBuffers.count : 0;
   const offConcertBeamCount = r3d.beamBuffers ? r3d.beamBuffers.count : 0;
+  const offConcertRoofScreenCount = r3d.roofScreenBuffers ? r3d.roofScreenBuffers.count : 0;
   assert.ok(offConcertScreenCount > 0, 'Lights-off concert mode must keep stage screens/strips lit');
   assert.ok(offConcertScreenCount < normalScreenCount, 'Lights-off concert mode must turn off stadium screens/cove/floodlights');
+  assert.strictEqual(offConcertRoofScreenCount, 0, 'Lights-off concert mode must turn off roof floodlights');
   assert.strictEqual(offConcertBeamCount, normalBeamCount, 'Lights-off concert mode must preserve all stage spotlight beams');
 
   r3d.renderFrame();
   assert.strictEqual(gl._uniforms.uLightsOff, 1.0, 'uLightsOff uniform must be 1.0 in lights-off scene');
   assert.strictEqual(gl._uniforms.uStageGlow, 1.0, 'uStageGlow uniform must be 1.0 in concert lights-off');
+  assert.strictEqual(gl._uniforms.uFieldGlow, 0.0, 'uFieldGlow uniform must be 0.0 in concert lights-off');
   assert.ok(Array.isArray(gl._uniforms.uStagePos), 'uStagePos uniform must be set');
 
-  // Switch to sports mode in lights-off scene (no stage -> 0 luminous screens)
+  // Switch to sports mode in lights-off scene (no stage -> 0 stadium cove screens, roof floodlights ON + field spotlight ON)
   r3d.setViewMode('sports');
   const offSportsScreenCount = r3d.screenBuffers ? r3d.screenBuffers.count : 0;
-  assert.strictEqual(offSportsScreenCount, 0, 'Lights-off sports mode must turn off all stadium lights/screens (0 unlit vertices)');
+  const offSportsRoofScreenCount = r3d.roofScreenBuffers ? r3d.roofScreenBuffers.count : 0;
+  assert.strictEqual(offSportsScreenCount, 0, 'Lights-off sports mode must turn off stadium cove/VIP screens (0 unlit vertices)');
+  assert.ok(offSportsRoofScreenCount > 0, 'Lights-off sports mode must turn ON roof floodlights');
   r3d.renderFrame();
   assert.strictEqual(gl._uniforms.uLightsOff, 1.0);
   assert.strictEqual(gl._uniforms.uStageGlow, 0.0, 'uStageGlow must be 0.0 in sports mode');
+  assert.strictEqual(gl._uniforms.uFieldGlow, 1.0, 'uFieldGlow must be 1.0 in sports lights-off mode');
+  const expectedHalfW = (Number(sampleVenue.infield.pitchWidth) || Number(sampleVenue.infield.width) || 68) * 0.5;
+  const expectedHalfL = (Number(sampleVenue.infield.pitchLength) || Number(sampleVenue.infield.length) || 105) * 0.5;
+  assert.deepStrictEqual(gl._uniforms.uFieldHalfSize, [expectedHalfW, expectedHalfL], 'uFieldHalfSize must match pitch half-dimensions');
+  assert.ok(Array.isArray(gl._uniforms.uFieldOrient) && gl._uniforms.uFieldOrient.length === 2, 'uFieldOrient must be a vec2');
+
+  // Verify FRAGMENT_SHADER contains pitch-focused spotlight & seat attenuation
+  const rendererSrc = fs.readFileSync(path.join(ROOT, 'miniprogram/utils/renderer-3d.js'), 'utf8');
+  assert.ok(rendererSrc.includes('uFieldGlow') && rendererSrc.includes('uFieldHalfSize') && rendererSrc.includes('uFieldOrient'), 'FRAGMENT_SHADER must declare sports field spotlight uniforms');
+  assert.ok(rendererSrc.includes('fieldPool') && rendererSrc.includes('vIsSeat > 0.5'), 'FRAGMENT_SHADER must focus fieldPool on pitch while keeping seats dark');
 
   // Switch back to floating-island
   r3d.setViewMode('concert');
   r3d.setScene('floating-island');
   r3d.renderFrame();
   assert.strictEqual(gl._uniforms.uLightsOff, 0.0, 'uLightsOff must return to 0.0 in floating-island');
-  console.log('✓ Renderer3D lights-off shader uniforms & mesh filtering verified.');
+  assert.strictEqual(gl._uniforms.uFieldGlow, 0.0, 'uFieldGlow must return to 0.0 in floating-island');
+  console.log('✓ Renderer3D lights-off shader uniforms, roof floodlights & field spotlight verified.');
 }
 
-console.log('--- 3. Testing Page index.js Auto-Fly (2s) & 3-Scene Toggle ---');
+console.log('--- 3. Testing Page index.js Auto-Fly (2s) & 2-Scene Toggle ---');
 (async () => {
   let capturedPageDef = null;
   global.Page = (def) => { capturedPageDef = def; };
@@ -188,7 +205,7 @@ console.log('--- 3. Testing Page index.js Auto-Fly (2s) & 3-Scene Toggle ---');
     flyToSeat: () => { flyToSeatCalls++; },
     getSceneId: () => currentSceneId,
     setScene: (id) => {
-      if (['floating-island', 'default', 'lights-off'].includes(id)) {
+      if (['floating-island', 'lights-off'].includes(id)) {
         currentSceneId = id;
         return true;
       }
@@ -196,14 +213,12 @@ console.log('--- 3. Testing Page index.js Auto-Fly (2s) & 3-Scene Toggle ---');
     }
   };
 
-  // Test 3-scene toggle cycle
-  page.onToggleScene();
-  assert.strictEqual(page.data.activeSceneId, 'default');
+  // Test 2-scene toggle cycle
   page.onToggleScene();
   assert.strictEqual(page.data.activeSceneId, 'lights-off');
   page.onToggleScene();
   assert.strictEqual(page.data.activeSceneId, 'floating-island');
-  console.log('✓ 3-scene toggle cycle (floating-island -> default -> lights-off -> floating-island) verified.');
+  console.log('✓ 2-scene toggle cycle (floating-island <-> lights-off, no default) verified.');
 
   // Intercept setTimeout to verify 2000ms delay without waiting 2 real seconds
   const realSetTimeout = global.setTimeout;

@@ -9,7 +9,7 @@ const { BaseScene } = require('./base-scene');
 
 class LightsOffScene extends BaseScene {
   constructor() {
-    super('lights-off', '关灯场景');
+    super('lights-off', '夜晚场景');
   }
 
   computeDimensions(venueBounds) {

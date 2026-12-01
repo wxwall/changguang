@@ -112,6 +112,9 @@ const FRAGMENT_SHADER = `
   uniform float uLightsOff;
   uniform vec3 uStagePos;
   uniform float uStageGlow;
+  uniform float uFieldGlow;
+  uniform vec2 uFieldHalfSize;
+  uniform vec2 uFieldOrient;
 
   void main() {
     if (uUseTex > 0.5) {
@@ -140,7 +143,21 @@ const FRAGMENT_SHADER = `
       float darkAmbient = 0.07 + 0.04 * hemi;
       float stageDist = length(vWorldPos.xz - uStagePos.xz);
       float stagePool = uStageGlow * exp(-(stageDist * stageDist) / (46.0 * 46.0));
-      lighting = mix(darkAmbient, 0.78 + 0.16 * hemi, stagePool * 0.88);
+
+      vec2 localXZ = vec2(
+        vWorldPos.x * uFieldOrient.x + vWorldPos.z * uFieldOrient.y,
+        -vWorldPos.x * uFieldOrient.y + vWorldPos.z * uFieldOrient.x
+      );
+      vec2 dBox = abs(localXZ) - uFieldHalfSize;
+      float boxDist = length(max(dBox, 0.0)) + min(max(dBox.x, dBox.y), 0.0);
+      float falloff = max(4.5, min(uFieldHalfSize.x, uFieldHalfSize.y) * 0.4);
+      float fieldPool = uFieldGlow * smoothstep(falloff, -1.0, boxDist);
+      if (vIsSeat > 0.5) {
+        fieldPool *= 0.15;
+      }
+
+      float pool = max(stagePool * 0.88, fieldPool * 0.94);
+      lighting = mix(darkAmbient, 0.80 + 0.16 * hemi, pool);
     }
 
     gl_FragColor = vec4(surfaceRgb * lighting, vColor.a);
@@ -304,6 +321,9 @@ class Renderer3D {
     this.uniLightsOff = gl.getUniformLocation(prog, 'uLightsOff');
     this.uniStagePos = gl.getUniformLocation(prog, 'uStagePos');
     this.uniStageGlow = gl.getUniformLocation(prog, 'uStageGlow');
+    this.uniFieldGlow = gl.getUniformLocation(prog, 'uFieldGlow');
+    this.uniFieldHalfSize = gl.getUniformLocation(prog, 'uFieldHalfSize');
+    this.uniFieldOrient = gl.getUniformLocation(prog, 'uFieldOrient');
 
     this.instExt = typeof gl.getExtension === 'function' ? gl.getExtension('ANGLE_instanced_arrays') : null;
     if (this.instExt && typeof this.instExt.vertexAttribDivisorANGLE === 'function' && typeof this.instExt.drawArraysInstancedANGLE === 'function') {
@@ -1102,6 +1122,26 @@ class Renderer3D {
       } else {
         gl.uniform3f(this.uniStagePos, 0.0, 0.0, 0.0);
         gl.uniform1f(this.uniStageGlow, 0.0);
+      }
+    }
+    if (this.uniFieldGlow && this.uniFieldHalfSize && this.uniFieldOrient) {
+      const hasFieldLight = isLightsOff && this.viewMode !== 'concert' && this.venue && this.venue.infield;
+      if (hasFieldLight) {
+        const inf = this.venue.infield;
+        const pw = Number(inf.pitchWidth) || Number(inf.width) || 68;
+        const pl = Number(inf.pitchLength) || Number(inf.length) || 105;
+        const oriRad = ((Number(inf.pitchOrientationDeg) || 0) * Math.PI) / 180;
+        gl.uniform1f(this.uniFieldGlow, 1.0);
+        if (typeof gl.uniform2f === 'function') {
+          gl.uniform2f(this.uniFieldHalfSize, pw * 0.5, pl * 0.5);
+          gl.uniform2f(this.uniFieldOrient, Math.cos(oriRad), Math.sin(oriRad));
+        }
+      } else {
+        gl.uniform1f(this.uniFieldGlow, 0.0);
+        if (typeof gl.uniform2f === 'function') {
+          gl.uniform2f(this.uniFieldHalfSize, 1.0, 1.0);
+          gl.uniform2f(this.uniFieldOrient, 1.0, 0.0);
+        }
       }
     }
 

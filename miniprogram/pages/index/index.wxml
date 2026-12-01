@@ -45,25 +45,23 @@
         bindtouchend="onTouchEnd3D"
       ></canvas>
 
-      <!-- 3D 顶部控制栏：场景切换 + 全屏切换 -->
+      <!-- 3D 顶部控制栏：左侧视角切换 + 右侧场景切换与全屏切换 -->
       <view class="hud-top-3d">
+        <view class="hud-left-3d">
+          <view wx:if="{{cameraMode === 'seat'}}" class="hud-action-btn primary" bindtap="onReturnBirdEye">
+            返回鸟瞰
+          </view>
+          <view wx:else class="hud-action-btn accent" bindtap="onFlyToSelectedSeat">
+            进入所选视角
+          </view>
+        </view>
         <view class="hud-right-3d">
           <view class="hud-action-btn scene-btn {{activeSceneId === 'lights-off' ? 'lights-off' : ''}}" bindtap="onToggleScene">
-            {{activeSceneId === 'floating-island' ? '白天' : (activeSceneId === 'lights-off' ? '关灯' : '黑夜')}}
+            {{activeSceneId === 'lights-off' ? '夜晚' : '白天'}}
           </view>
           <view class="fullscreen-btn-3d" bindtap="onToggle3DFullscreen">
             {{is3DFullscreen ? '退出全屏' : '全屏'}}
           </view>
-        </view>
-      </view>
-
-      <!-- 3D 底部居中：进入所选视角 / 返回鸟瞰 -->
-      <view class="hud-bottom-center-3d">
-        <view wx:if="{{cameraMode === 'seat'}}" class="hud-action-btn primary" bindtap="onReturnBirdEye">
-          返回鸟瞰
-        </view>
-        <view wx:else class="hud-action-btn accent" bindtap="onFlyToSelectedSeat">
-          进入所选视角
         </view>
       </view>
 
@@ -121,10 +119,6 @@
       </view>
 
       <view class="inspector-tools">
-        <view class="color-picker-btn {{showColorPicker ? 'active' : ''}}" bindtap="onToggleColorPicker">
-          <view class="color-btn-dot" style="background: {{activeTargetHex}};"></view>
-          <text>场馆配色</text>
-        </view>
         <!-- 演唱会舞美 / 标准赛场 切换（已移至底部控制面板） -->
         <view class="mode-pill" bindtap="onToggleViewMode">
           <view class="mode-dot {{viewMode === 'concert' ? 'concert' : 'sports'}}"></view>
@@ -133,54 +127,8 @@
       </view>
     </view>
 
-    <!-- 固定楼层座椅配色选择器（实时同步 3D 座椅与 2D 分区，不遮挡原生 Canvas） -->
-    <view wx:if="{{showColorPicker}}" class="color-picker-panel">
-      <scroll-view class="color-target-bar" scroll-x="true" enable-flex="true">
-        <view
-          wx:for="{{colorTargets}}"
-          wx:key="key"
-          class="color-target-chip {{activeColorTarget === item.key ? 'active' : ''}}"
-          data-key="{{item.key}}"
-          bindtap="onSelectColorTarget"
-        >
-          <view class="target-color-dot" style="background: {{item.hex}};"></view>
-          <text class="target-label">{{item.label}}</text>
-        </view>
-      </scroll-view>
-
-      <scroll-view class="color-swatch-bar" scroll-x="true" enable-flex="true">
-        <view
-          wx:for="{{seatColorSwatches}}"
-          wx:key="hex"
-          class="swatch-item {{activeTargetHex === item.hex ? 'active' : ''}}"
-          data-hex="{{item.hex}}"
-          bindtap="onPickSeatColor"
-        >
-          <view class="swatch-chip" style="background: {{item.hex}};"></view>
-          <text class="swatch-name">{{item.name}}</text>
-        </view>
-      </scroll-view>
-
-      <view class="color-preset-row">
-        <scroll-view class="preset-scroll" scroll-x="true" enable-flex="true">
-          <view
-            wx:for="{{seatThemePresets}}"
-            wx:key="id"
-            class="preset-chip {{activeThemePreset === item.id ? 'active' : ''}}"
-            data-id="{{item.id}}"
-            bindtap="onApplyColorPreset"
-          >{{item.name}}</view>
-        </scroll-view>
-        <view class="color-action-group">
-          <view class="color-reset-btn" bindtap="onResetSeatColors">重置</view>
-          <view class="color-done-btn" bindtap="onToggleColorPicker">完成</view>
-        </view>
-      </view>
-    </view>
-
-    <!-- 默认状态：排数滑块 + 四维视野指标 -->
-    <block wx:else>
-      <!-- 实时排数拖动预览 (精确联动 3D 仰角、视距与 C-Value) -->
+    <!-- 排数滑块 + 四维视野指标 -->
+    <!-- 实时排数拖动预览 (精确联动 3D 仰角、视距与 C-Value) -->
       <view class="row-slider-wrap">
         <text class="slider-label">排数微调 (1-{{sightline.maxRows}}排)</text>
         <slider
@@ -221,6 +169,5 @@
       <view class="inspector-footer">
         <text class="footer-spec">坡度 {{sightline.slopeDeg}}° · 排距 {{sightline.rowPitch}}m · {{sightline.guardrailMaterial}} · {{sightline.cValueStatus}}</text>
       </view>
-    </block>
   </view>
 </view>

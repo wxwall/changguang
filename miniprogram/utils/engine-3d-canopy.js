@@ -353,8 +353,9 @@ class CanopyMixinHolder {
         const my = (c1.yBot + c1.rise + c2.yBot + c2.rise) / 2 - 0.35;
         const rotL = Math.atan2(-(c2.zIn - c1.zIn), c2.xIn - c1.xIn);
         const isOff = this.isLightsOffScene && this.isLightsOffScene();
-        const target = (!isOff && screens) ? screens : solid;
-        const col = isOff ? [0.06, 0.07, 0.09, 1.0] : lightStripCol;
+        const floodOn = !isOff || this.viewMode !== 'concert';
+        const target = (floodOn && screens) ? screens : solid;
+        const col = floodOn ? lightStripCol : [0.06, 0.07, 0.09, 1.0];
         target.addBox(mx, my, mz, 2.4, 0.65, 0.75, col, rotL);
       }
     }

@@ -5,15 +5,8 @@ const {
 } = require('../../utils/schema-geometry');
 const { Renderer2D } = require('../../utils/renderer-2d');
 const { Renderer3D } = require('../../utils/renderer-3d');
-const {
-  SEAT_COLOR_SWATCHES,
-  SEAT_THEME_PRESETS,
-  getSwatchesForTarget,
-  getDefaultHexForTarget
-} = require('../../utils/seat-colors');
 
-const SEAT_COLORS_STORAGE_KEY = 'STADIACAD_SEAT_COLORS';
-const SCENE_ORDER = ['floating-island', 'default', 'lights-off'];
+const SCENE_ORDER = ['floating-island', 'lights-off'];
 
 function toViewVenue(venue) {
   if (!venue) return null;
@@ -61,13 +54,6 @@ Page({
       rowPitch: 0.84,
       guardrailMaterial: '超白钢化夹胶玻璃栏板'
     },
-    showColorPicker: false,
-    seatColorSwatches: SEAT_COLOR_SWATCHES,
-    seatThemePresets: SEAT_THEME_PRESETS,
-    colorTargets: [],
-    activeColorTarget: '1',
-    activeTargetHex: '#2B5EB8',
-    activeThemePreset: 'default',
     activeSceneId: 'floating-island'
   },
 
@@ -115,7 +101,6 @@ Page({
 
       this.activeSelection = findDefaultEastFirstRowSelection(initialVenue);
       const sightline = calculateSeatSightline(initialVenue, this.activeSelection, this.data.viewMode);
-      const colorState = this.buildColorPickerState(initialVenue);
 
       this._venueList = venueList;
       this._venues = [initialVenue];
@@ -134,8 +119,7 @@ Page({
         sightline,
         cameraMode: 'seat',
         loadingVenues: false,
-        switchingVenueName: initialVenue.shortLabel || initialVenue.name || '场馆',
-        ...colorState
+        switchingVenueName: initialVenue.shortLabel || initialVenue.name || '场馆'
       });
 
       this.applyVenueToRenderers(initialVenue, sightline, 'seat');
@@ -161,14 +145,11 @@ Page({
 
   applyVenueToRenderers(venue, sightline, cameraMode = 'bird') {
     if (!venue) return;
-    const overrides = this.getSavedVenueColors(venue.id);
     if (this.renderer2d) {
-      this.renderer2d.tierColorOverrides = Object.assign({}, overrides);
       this.renderer2d.setVenue(venue, this.data.viewMode);
       this.renderer2d.setTierFilter(this.data.activeTierFilter || 'all');
     }
     if (this.renderer3d) {
-      this.renderer3d.tierColorOverrides = Object.assign({}, overrides);
       this.renderer3d.setVenue(venue, this.data.viewMode, this.getSelectionIds());
       if (cameraMode === 'seat' && sightline) {
         this.renderer3d.flyToSeat(sightline);
@@ -263,7 +244,6 @@ Page({
         this.renderer2d = new Renderer2D(canvas, ctx, width, height, dpr);
         const activeVenue2d = this.getCurrentVenue();
         if (activeVenue2d) {
-          this.renderer2d.tierColorOverrides = Object.assign({}, this.getSavedVenueColors(activeVenue2d.id));
           this.renderer2d.setVenue(activeVenue2d, this.data.viewMode);
           this.applySelectionToRenderers();
         }
@@ -292,7 +272,6 @@ Page({
         this.renderer3d.onNeedRender = () => this.startRenderLoop();
         const activeVenue3d = this.getCurrentVenue();
         if (activeVenue3d) {
-          this.renderer3d.tierColorOverrides = Object.assign({}, this.getSavedVenueColors(activeVenue3d.id));
           this.renderer3d.setVenue(activeVenue3d, this.data.viewMode, this.getSelectionIds());
           this.applySelectionToRenderers();
           if (this.data.cameraMode === 'seat' && this.data.sightline) {
@@ -447,7 +426,6 @@ Page({
       this._currentVenue = venue;
       this.activeSelection = findDefaultEastFirstRowSelection(venue);
       const sightline = calculateSeatSightline(venue, this.activeSelection, this.data.viewMode);
-      const colorState = this.buildColorPickerState(venue);
 
       this.setData({
         currentVenue: toViewVenue(venue),
@@ -455,8 +433,7 @@ Page({
         cameraMode: 'bird',
         zoomLevel: 1.0,
         sightline,
-        switchingVenueName: venue.shortLabel || venue.name || displayName,
-        ...colorState
+        switchingVenueName: venue.shortLabel || venue.name || displayName
       });
 
       this.applyVenueToRenderers(venue, sightline, 'bird');
@@ -487,160 +464,7 @@ Page({
     }
   },
 
-  // === 场馆固定楼层座椅配色选择器逻辑 ===
-  getAllSavedColorsMap() {
-    try {
-      const saved = wx.getStorageSync(SEAT_COLORS_STORAGE_KEY);
-      return (saved && typeof saved === 'object') ? saved : {};
-    } catch (e) {
-      return {};
-    }
-  },
-
-  getSavedVenueColors(venueId) {
-    if (!venueId) return {};
-    const all = this.getAllSavedColorsMap();
-    const map = all[venueId];
-    return (map && typeof map === 'object') ? Object.assign({}, map) : {};
-  },
-
-  saveVenueColors(venueId, overrides) {
-    if (!venueId) return;
-    try {
-      const all = this.getAllSavedColorsMap();
-      if (!overrides || Object.keys(overrides).length === 0) {
-        delete all[venueId];
-      } else {
-        all[venueId] = Object.assign({}, overrides);
-      }
-      wx.setStorageSync(SEAT_COLORS_STORAGE_KEY, all);
-    } catch (e) {
-      console.warn('保存座椅配色失败:', e);
-    }
-  },
-
-  buildColorPickerState(venue, preferredTarget, overridesIn, presetIdIn) {
-    if (!venue) {
-      return { colorTargets: [], activeColorTarget: '1', activeTargetHex: '#2B5EB8', activeThemePreset: 'default' };
-    }
-    const overrides = overridesIn !== undefined ? overridesIn : this.getSavedVenueColors(venue.id);
-    const tiers = venue.standTiers || [];
-    const targets = tiers.map((tier) => {
-      const key = String(tier.level);
-      const activeSecs = (tier.sectors || []).filter(s => !s.isDeleted && s.fillType !== 'empty-void');
-      const vipCount = activeSecs.filter(s => (s.fillType || tier.defaultFillType) === 'vip-box').length;
-      const isVipTier = activeSecs.length > 0 && vipCount >= activeSecs.length * 0.5;
-      const hex = overrides[key] || (isVipTier && overrides.vip) || tier.seatColor || getDefaultHexForTarget(key, isVipTier);
-      return {
-        key,
-        label: isVipTier ? `${tier.level}F VIP` : `${tier.level}F 看台`,
-        isVipTier,
-        hex
-      };
-    });
-
-    targets.push({
-      key: 'floor',
-      label: '内场座席',
-      isVipTier: false,
-      hex: overrides.floor || (venue.infield && venue.infield.defaultSeatColor) || getDefaultHexForTarget('floor', false)
-    });
-    targets.push({
-      key: 'sky',
-      label: '天空',
-      isVipTier: false,
-      hex: overrides.sky || getDefaultHexForTarget('sky', false)
-    });
-    targets.push({
-      key: 'roof',
-      label: '屋顶',
-      isVipTier: false,
-      hex: overrides.roof || (venue.roof && venue.roof.color) || getDefaultHexForTarget('roof', false)
-    });
-    targets.push({
-      key: 'wall',
-      label: '外墙',
-      isVipTier: false,
-      hex: overrides.wall || (venue.facade && venue.facade.wallColor) || getDefaultHexForTarget('wall', false)
-    });
-    targets.push({
-      key: 'ground',
-      label: '地面',
-      isVipTier: false,
-      hex: overrides.ground || getDefaultHexForTarget('ground', false)
-    });
-
-    const activeKey = (preferredTarget && targets.some(t => t.key === preferredTarget))
-      ? preferredTarget
-      : (targets[0] ? targets[0].key : '1');
-    const activeItem = targets.find(t => t.key === activeKey) || targets[0];
-    const presetId = presetIdIn !== undefined
-      ? presetIdIn
-      : (Object.keys(overrides).length === 0 ? 'default' : 'custom');
-
-    return {
-      colorTargets: targets,
-      activeColorTarget: activeKey,
-      activeTargetHex: activeItem ? activeItem.hex : '#2B5EB8',
-      seatColorSwatches: getSwatchesForTarget(activeKey),
-      activeThemePreset: presetId
-    };
-  },
-
-  applySeatColorsLive(overrides, presetId) {
-    const venue = this.getCurrentVenue();
-    if (!venue) return;
-    this.saveVenueColors(venue.id, overrides);
-    const colorState = this.buildColorPickerState(venue, this.data.activeColorTarget, overrides, presetId);
-    this.setData(colorState);
-    if (this.renderer2d) {
-      this.renderer2d.setTierColorOverrides(overrides);
-    }
-    if (this.renderer3d) {
-      this.renderer3d.setTierColorOverrides(overrides);
-    }
-  },
-
-  onToggleColorPicker() {
-    this.setData({
-      showColorPicker: !this.data.showColorPicker
-    }, () => {
-      this.refreshCanvasSizes();
-    });
-  },
-
-  onSelectColorTarget(e) {
-    const key = e.currentTarget.dataset.key;
-    const target = (this.data.colorTargets || []).find(t => t.key === key);
-    if (!target) return;
-    this.setData({
-      activeColorTarget: key,
-      activeTargetHex: target.hex,
-      seatColorSwatches: getSwatchesForTarget(key)
-    });
-  },
-
-  onPickSeatColor(e) {
-    const hex = e.currentTarget.dataset.hex;
-    const venue = this.getCurrentVenue();
-    if (!hex || !venue) return;
-    const overrides = this.getSavedVenueColors(venue.id);
-    overrides[this.data.activeColorTarget] = hex;
-    this.applySeatColorsLive(overrides, 'custom');
-  },
-
-  onApplyColorPreset(e) {
-    const presetId = e.currentTarget.dataset.id;
-    const preset = SEAT_THEME_PRESETS.find(p => p.id === presetId);
-    if (!preset) return;
-    this.applySeatColorsLive(Object.assign({}, preset.colors), preset.id);
-  },
-
-  onResetSeatColors() {
-    this.applySeatColorsLive({}, 'default');
-  },
-
-  // 切换场外场景（白天悬浮仙境 / 黑夜经典地台 / 关灯场景）
+  // 切换场外场景（白天悬浮仙境 / 夜晚场景）
   onToggleScene() {
     if (!this.renderer3d) return;
     const cur = this.renderer3d.getSceneId();
