@@ -57,7 +57,17 @@ Page({
     activeSceneId: 'floating-island'
   },
 
-  onLoad() {
+  onLoad(options) {
+    this._launchOptions = options || {};
+    if (options && (options.viewMode === 'concert' || options.viewMode === 'sports')) {
+      this.setData({ viewMode: options.viewMode });
+    }
+    if (typeof wx.showShareMenu === 'function') {
+      wx.showShareMenu({
+        withShareTicket: true,
+        menus: ['shareAppMessage', 'shareTimeline']
+      });
+    }
     this.loadVenuesData();
   },
 
@@ -77,7 +87,8 @@ Page({
         return;
       }
 
-      const savedVenueId = wx.getStorageSync('STADIACAD_LAST_VENUE');
+      const sharedVenueId = this._launchOptions && (this._launchOptions.venueId || this._launchOptions.id);
+      const savedVenueId = sharedVenueId || wx.getStorageSync('STADIACAD_LAST_VENUE');
       let initialSummary = null;
       if (savedVenueId) {
         initialSummary = venueList.find(v => v.id === savedVenueId || v._id === savedVenueId);
@@ -851,5 +862,35 @@ Page({
     if (this.renderer3d) {
       this.renderer3d.flyToSeat(sightline);
     }
+  },
+
+  buildSharePayload() {
+    const venue = this.getCurrentVenue();
+    const venueName = (venue && (venue.name || venue.shortLabel)) || '场馆';
+    const venueId = (venue && (venue.id || venue._id)) || '';
+    const sl = this.data.sightline || {};
+    const seatPart = sl.sectorName
+      ? `${sl.sectorName}${sl.row ? ` ${sl.row}排` : ''}`
+      : '';
+    const title = seatPart
+      ? `奇妙视野 · ${venueName} ${seatPart}`
+      : `奇妙视野 · ${venueName} 3D座位视野`;
+    const viewMode = this.data.viewMode || 'concert';
+    const query = venueId
+      ? `venueId=${encodeURIComponent(venueId)}&viewMode=${encodeURIComponent(viewMode)}`
+      : `viewMode=${encodeURIComponent(viewMode)}`;
+    return { title, query };
+  },
+
+  onShareAppMessage() {
+    const { title, query } = this.buildSharePayload();
+    return {
+      title,
+      path: `/pages/index/index?${query}`
+    };
+  },
+
+  onShareTimeline() {
+    return this.buildSharePayload();
   }
 });

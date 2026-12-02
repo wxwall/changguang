@@ -44,6 +44,12 @@ Page({
   },
 
   onLoad(options) {
+    if (typeof wx.showShareMenu === 'function') {
+      wx.showShareMenu({
+        withShareTicket: true,
+        menus: ['shareAppMessage', 'shareTimeline']
+      });
+    }
     this.setData({
       currentId: (options && options.currentId) || ''
     });
@@ -148,13 +154,31 @@ Page({
     const eventChannel = this.getOpenerEventChannel && this.getOpenerEventChannel();
     if (eventChannel && typeof eventChannel.emit === 'function') {
       eventChannel.emit('selectVenue', payload);
-    } else {
-      const pages = getCurrentPages();
-      const prev = pages[pages.length - 2];
-      if (prev && typeof prev.loadAndSwitchVenue === 'function') {
-        prev.loadAndSwitchVenue(id, docId, name);
-      }
+      wx.navigateBack();
+      return;
     }
-    wx.navigateBack();
+    const pages = getCurrentPages();
+    const prev = pages[pages.length - 2];
+    if (prev && typeof prev.loadAndSwitchVenue === 'function') {
+      prev.loadAndSwitchVenue(id, docId, name);
+      wx.navigateBack();
+      return;
+    }
+    wx.reLaunch({
+      url: `/pages/index/index?venueId=${encodeURIComponent(id || docId)}`
+    });
+  },
+
+  onShareAppMessage() {
+    return {
+      title: '奇妙视野 · 全部体育馆与演唱会场馆视野',
+      path: '/pages/venues/venues'
+    };
+  },
+
+  onShareTimeline() {
+    return {
+      title: '奇妙视野 · 全部体育馆与演唱会场馆视野'
+    };
   }
 });
