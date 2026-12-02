@@ -186,6 +186,51 @@ class CanopyMixinHolder {
     };
   }
 
+  getCanopyShadowParams() {
+    const ctx = this._createCanopyContext();
+    if (!ctx) return { enabled: false };
+    const { isAngleDeleted, evalRoofCrossSection, infLen, infWid } = ctx;
+    const infield = (this.venue && this.venue.infield) || {};
+    const infShape = infield.shape || 'rounded-rect';
+    const infRad = Number.isFinite(Number(infield.cornerRadius)) ? Number(infield.cornerRadius) : 12;
+
+    let inHalfX = 0;
+    let inHalfZ = 0;
+    let outHalfX = 0;
+    let outHalfZ = 0;
+    let ySum = 0;
+    let activeSamples = 0;
+    const sampleAngles = [0, 90, 180, 270];
+    for (let i = 0; i < sampleAngles.length; i++) {
+      const deg = sampleAngles[i];
+      if (isAngleDeleted(deg)) continue;
+      const c = evalRoofCrossSection(deg);
+      inHalfX = Math.max(inHalfX, Math.abs(c.xIn));
+      inHalfZ = Math.max(inHalfZ, Math.abs(c.zIn));
+      outHalfX = Math.max(outHalfX, Math.abs(c.xOut));
+      outHalfZ = Math.max(outHalfZ, Math.abs(c.zOut));
+      ySum += c.yBot + c.rise * 0.45;
+      activeSamples++;
+    }
+    if (activeSamples === 0 || outHalfX <= 1 || outHalfZ <= 1) {
+      return { enabled: false };
+    }
+    const baseHalfX = Math.max(1, infLen * 0.5);
+    const scale = inHalfX / baseHalfX;
+    let cornerR = infShape === 'ellipse' || infShape === 'circle'
+      ? Math.min(inHalfX, inHalfZ)
+      : Math.max(4, Math.min(Math.min(inHalfX, inHalfZ), infRad * scale));
+    if (!Number.isFinite(cornerR)) cornerR = 12;
+
+    return {
+      enabled: true,
+      canopyY: ySum / activeSamples,
+      innerHalf: [inHalfX, inHalfZ],
+      outerHalf: [outHalfX, outHalfZ],
+      cornerR
+    };
+  }
+
   buildStadiumCanopyBirdOutline(alpha, wire) {
     const ctx = this._createCanopyContext();
     if (!ctx) return;

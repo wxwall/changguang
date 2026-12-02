@@ -132,6 +132,12 @@ const FRAGMENT_SHADER = `
   uniform float uFieldGlow;
   uniform vec2 uFieldHalfSize;
   uniform vec2 uFieldOrient;
+  uniform vec3 uSunDir;
+  uniform float uCanopyShadow;
+  uniform float uCanopyY;
+  uniform vec2 uCanopyInnerHalf;
+  uniform vec2 uCanopyOuterHalf;
+  uniform float uCanopyCornerR;
 
   void main() {
     if (uUseTex > 0.5) {
@@ -145,14 +151,15 @@ const FRAGMENT_SHADER = `
     }
     float normLen = length(vNormal);
     vec3 norm = normLen > 0.0001 ? (vNormal / normLen) : vec3(0.0, 1.0, 0.0);
-    // Pure matte non-reflective shading: soft hemisphere + gentle wrapped diffuse, zero specular glare
+    vec3 sunDir = length(uSunDir) > 0.001 ? normalize(uSunDir) : normalize(vec3(0.46, 0.76, 0.45));
+    // Sunny sky + directional sun illumination, zero specular glare
     float hemi = 0.5 + 0.5 * norm.y;
-    float wrap = max(0.0, (dot(norm, normalize(vec3(0.24, 0.94, 0.24))) + 0.65) / 1.65);
-    float baseLighting = 0.68 + 0.18 * hemi + 0.12 * wrap;
+    float wrap = max(0.0, (dot(norm, sunDir) + 0.55) / 1.55);
+    float baseLighting = 0.62 + 0.18 * hemi + 0.22 * wrap;
     // Attenuate high-frequency normal contrast and seat sub-part contrast by zoom-adjusted distance to suppress moiré without losing zoom-in detail
     float effectiveDist = vCamDist / max(1.0, uZoomLevel);
     float distFade = smoothstep(22.0, 78.0, effectiveDist);
-    float lighting = mix(baseLighting, 0.86, distFade * (vIsSeat > 0.5 ? 0.95 : 0.85));
+    float lighting = mix(baseLighting, 0.88, distFade * (vIsSeat > 0.5 ? 0.95 : 0.85));
     vec3 surfaceRgb = vIsSeat > 0.5 ? mix(vColor.rgb, vSeatFlatCol, distFade) : vColor.rgb;
 
     if (uLightsOff > 0.5) {
@@ -174,6 +181,17 @@ const FRAGMENT_SHADER = `
 
       float pool = max(stagePool * 0.88, fieldPool * 0.94);
       lighting = mix(darkAmbient, 0.80 + 0.16 * hemi, pool);
+    } else if (uCanopyShadow > 0.5 && vWorldPos.y < uCanopyY - 0.12 && sunDir.y > 0.05) {
+      // Analytic soft shadow cast onto stands and field edge under the stadium canopy
+      vec2 hitXZ = vWorldPos.xz + sunDir.xz * ((uCanopyY - vWorldPos.y) / sunDir.y);
+      vec2 qIn = abs(hitXZ) - max(vec2(0.0), uCanopyInnerHalf - vec2(uCanopyCornerR));
+      float dIn = length(max(qIn, 0.0)) + min(max(qIn.x, qIn.y), 0.0) - uCanopyCornerR;
+      float outerR = min(min(uCanopyOuterHalf.x, uCanopyOuterHalf.y), uCanopyCornerR + 10.0);
+      vec2 qOut = abs(hitXZ) - max(vec2(0.0), uCanopyOuterHalf - vec2(outerR));
+      float dOut = length(max(qOut, 0.0)) + min(max(qOut.x, qOut.y), 0.0) - outerR;
+      float canopyMask = smoothstep(-2.5, 2.5, dIn) * smoothstep(2.5, -2.5, dOut);
+      lighting *= mix(1.0, 0.56, canopyMask);
+      surfaceRgb = mix(surfaceRgb, surfaceRgb * vec3(0.88, 0.94, 1.06), canopyMask * 0.42);
     }
 
     gl_FragColor = vec4(surfaceRgb * lighting, vColor.a);
@@ -340,6 +358,12 @@ class Renderer3D {
     this.uniFieldGlow = gl.getUniformLocation(prog, 'uFieldGlow');
     this.uniFieldHalfSize = gl.getUniformLocation(prog, 'uFieldHalfSize');
     this.uniFieldOrient = gl.getUniformLocation(prog, 'uFieldOrient');
+    this.uniSunDir = gl.getUniformLocation(prog, 'uSunDir');
+    this.uniCanopyShadow = gl.getUniformLocation(prog, 'uCanopyShadow');
+    this.uniCanopyY = gl.getUniformLocation(prog, 'uCanopyY');
+    this.uniCanopyInnerHalf = gl.getUniformLocation(prog, 'uCanopyInnerHalf');
+    this.uniCanopyOuterHalf = gl.getUniformLocation(prog, 'uCanopyOuterHalf');
+    this.uniCanopyCornerR = gl.getUniformLocation(prog, 'uCanopyCornerR');
 
     this.instExt = typeof gl.getExtension === 'function' ? gl.getExtension('ANGLE_instanced_arrays') : null;
     if (this.instExt && typeof this.instExt.vertexAttribDivisorANGLE === 'function' && typeof this.instExt.drawArraysInstancedANGLE === 'function') {
@@ -839,6 +863,9 @@ class Renderer3D {
     const roofAlpha = new MeshBuilder(2048);
     const roofScreens = new MeshBuilder(1024);
     this.buildStadiumCanopyRim(roofSolid, roofAlpha, roofScreens);
+    this.canopyShadowParams = typeof this.getCanopyShadowParams === 'function'
+      ? this.getCanopyShadowParams()
+      : { enabled: false };
 
     const birdRoofAlpha = new MeshBuilder(2048);
     const birdRoofWire = new MeshBuilder(1024);
@@ -1164,6 +1191,26 @@ class Renderer3D {
           gl.uniform2f(this.uniFieldHalfSize, 1.0, 1.0);
           gl.uniform2f(this.uniFieldOrient, 1.0, 0.0);
         }
+      }
+    }
+    if (this.uniSunDir && typeof gl.uniform3f === 'function') {
+      const sl = Math.hypot(0.46, 0.76, 0.45);
+      gl.uniform3f(this.uniSunDir, 0.46 / sl, 0.76 / sl, 0.45 / sl);
+    }
+    if (this.uniCanopyShadow) {
+      const cs = (!isLightsOff && this.canopyShadowParams && this.canopyShadowParams.enabled) ? this.canopyShadowParams : null;
+      if (cs) {
+        gl.uniform1f(this.uniCanopyShadow, 1.0);
+        if (this.uniCanopyY) gl.uniform1f(this.uniCanopyY, cs.canopyY);
+        if (this.uniCanopyInnerHalf && typeof gl.uniform2f === 'function') {
+          gl.uniform2f(this.uniCanopyInnerHalf, cs.innerHalf[0], cs.innerHalf[1]);
+        }
+        if (this.uniCanopyOuterHalf && typeof gl.uniform2f === 'function') {
+          gl.uniform2f(this.uniCanopyOuterHalf, cs.outerHalf[0], cs.outerHalf[1]);
+        }
+        if (this.uniCanopyCornerR) gl.uniform1f(this.uniCanopyCornerR, cs.cornerR);
+      } else {
+        gl.uniform1f(this.uniCanopyShadow, 0.0);
       }
     }
 

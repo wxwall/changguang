@@ -157,11 +157,11 @@ console.log('--- 4. Testing Geometry Synthesis & Color Specifications ---');
   solid.normals.forEach(n => assert.ok(!Number.isNaN(n)));
   solid.colors.forEach(c => assert.ok(!Number.isNaN(c) && c >= 0 && c <= 1.05));
 
-  // 4. Verify Clear Color is warm cream #f6eee3
+  // 4. Verify Clear Color is sunny clear sky blue #73bdf5
   const clearCol = island.getClearColor();
-  assert.ok(Math.abs(clearCol[0] - 246 / 255) < 0.01, 'Clear color red should match #f6eee3');
-  assert.ok(Math.abs(clearCol[1] - 238 / 255) < 0.01, 'Clear color green should match #f6eee3');
-  assert.ok(Math.abs(clearCol[2] - 227 / 255) < 0.01, 'Clear color blue should match #f6eee3');
+  assert.ok(Math.abs(clearCol[0] - 0.4510) < 0.01, 'Clear color red should match #73bdf5');
+  assert.ok(Math.abs(clearCol[1] - 0.7412) < 0.01, 'Clear color green should match #73bdf5');
+  assert.ok(Math.abs(clearCol[2] - 0.9608) < 0.01, 'Clear color blue should match #73bdf5');
 
   // 5. Verify clouds were created and floating particles are omitted
   assert.ok(island.cloudInstances.length >= 5, 'Should have multiple fluffy cloud instances');

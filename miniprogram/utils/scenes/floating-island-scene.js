@@ -83,8 +83,8 @@ class FloatingIslandScene extends BaseScene {
   }
 
   getClearColor() {
-    // Warm cream #f6eee3
-    return [0.9647, 0.9333, 0.8902, 1.0];
+    // Sunny clear sky blue #73bdf5
+    return [0.4510, 0.7412, 0.9608, 1.0];
   }
 
   /**
@@ -188,7 +188,7 @@ class FloatingIslandScene extends BaseScene {
   }
 
   /**
-   * 1. Sunlit forest & misty river sky backdrop dome
+   * 1. Sunny clear blue sky dome with glowing sun disc & warm halo
    */
   buildWarmSkyBackdrop(screens, halfWidth) {
     // domeR = 480 centered at origin: strictly > max orbitDist (460) so camera is always inside,
@@ -197,65 +197,59 @@ class FloatingIslandScene extends BaseScene {
     const segments = 36;
     const rings = 18;
 
-    const colZenith = [0.9961, 0.9804, 0.9490, 1.0];   // #fefaf2 warm sunlit cream
-    const colWarmGlow = [1.0, 0.9569, 0.8314, 1.0];    // #fff4d4 golden sunbeam
-    const colForestTop = [0.8275, 0.8941, 0.7373, 1.0]; // #d3e4bc sunlit misty foliage
-    const colForestMid = [0.6627, 0.7922, 0.5608, 1.0]; // #a9ca8f soft woodland green
-    const colRiver = [0.4784, 0.7529, 0.7882, 1.0];    // #7ac0c9 misty turquoise river
+    // Matches uSunDir = normalize(vec3(0.46, 0.76, 0.45)) in renderer-3d.js
+    const sunLen = Math.hypot(0.46, 0.76, 0.45);
+    const sunDir = { x: 0.46 / sunLen, y: 0.76 / sunLen, z: 0.45 / sunLen };
 
-    const evalDomeColor = (t, angle) => {
+    const colZenith = [0.22, 0.55, 0.90, 1.0];    // Clear deep sky blue
+    const colMidSky = [0.46, 0.76, 0.97, 1.0];    // Bright sunny sky blue
+    const colHorizon = [0.76, 0.91, 0.99, 1.0];   // Crisp sunlit horizon
+    const colLower = [0.55, 0.80, 0.96, 1.0];     // Soft lower sky blue
+
+    const evalDomeColor = (phi, angle) => {
+      const t = phi / Math.PI;
       let base;
-      if (t < 0.25) {
-        const u = t / 0.25;
+      if (t < 0.28) {
+        const u = t / 0.28;
         base = [
-          colZenith[0] * (1 - u) + colWarmGlow[0] * u,
-          colZenith[1] * (1 - u) + colWarmGlow[1] * u,
-          colZenith[2] * (1 - u) + colWarmGlow[2] * u
+          colZenith[0] * (1 - u) + colMidSky[0] * u,
+          colZenith[1] * (1 - u) + colMidSky[1] * u,
+          colZenith[2] * (1 - u) + colMidSky[2] * u
         ];
-      } else if (t < 0.48) {
-        const u = (t - 0.25) / 0.23;
+      } else if (t < 0.52) {
+        const u = (t - 0.28) / 0.24;
         base = [
-          colWarmGlow[0] * (1 - u) + colForestTop[0] * u,
-          colWarmGlow[1] * (1 - u) + colForestTop[1] * u,
-          colWarmGlow[2] * (1 - u) + colForestTop[2] * u
-        ];
-      } else if (t < 0.66) {
-        const u = (t - 0.48) / 0.18;
-        base = [
-          colForestTop[0] * (1 - u) + colForestMid[0] * u,
-          colForestTop[1] * (1 - u) + colForestMid[1] * u,
-          colForestTop[2] * (1 - u) + colForestMid[2] * u
+          colMidSky[0] * (1 - u) + colHorizon[0] * u,
+          colMidSky[1] * (1 - u) + colHorizon[1] * u,
+          colMidSky[2] * (1 - u) + colHorizon[2] * u
         ];
       } else {
-        const u = Math.min(1, (t - 0.66) / 0.34);
+        const u = Math.min(1, (t - 0.52) / 0.48);
         base = [
-          colForestMid[0] * (1 - u) + colRiver[0] * u,
-          colForestMid[1] * (1 - u) + colRiver[1] * u,
-          colForestMid[2] * (1 - u) + colRiver[2] * u
+          colHorizon[0] * (1 - u) + colLower[0] * u,
+          colHorizon[1] * (1 - u) + colLower[1] * u,
+          colHorizon[2] * (1 - u) + colLower[2] * u
         ];
       }
 
-      // Subtle bokeh tree-canopy & sunbeam vertical modulation near the forest horizon band
-      if (t > 0.35 && t < 0.75) {
-        const bandWeight = Math.sin(((t - 0.35) / 0.40) * Math.PI);
-        const foliageWave = 0.045 * Math.sin(angle * 7 + 0.5) + 0.03 * Math.cos(angle * 13 - 1.1);
-        const mod = 1.0 + foliageWave * bandWeight;
-        return [
-          Math.min(1.0, Math.max(0.0, base[0] * mod)),
-          Math.min(1.0, Math.max(0.0, base[1] * mod)),
-          Math.min(1.0, Math.max(0.0, base[2] * mod)),
-          1.0
-        ];
-      }
-      return [base[0], base[1], base[2], 1.0];
+      // Add warm sunlight scatter halo around the sun direction
+      const sinP = Math.sin(phi);
+      const dirX = Math.cos(angle) * sinP;
+      const dirY = Math.cos(phi);
+      const dirZ = Math.sin(angle) * sinP;
+      const sunDot = Math.max(0, dirX * sunDir.x + dirY * sunDir.y + dirZ * sunDir.z);
+      const halo = Math.pow(sunDot, 12) * 0.48 + Math.pow(sunDot, 4) * 0.14;
+      return [
+        Math.min(1.0, base[0] + halo * 1.0),
+        Math.min(1.0, base[1] + halo * 0.92),
+        Math.min(1.0, base[2] + halo * 0.65),
+        1.0
+      ];
     };
 
     for (let r = 0; r < rings; r++) {
       const phi1 = (r / rings) * Math.PI;
       const phi2 = ((r + 1) / rings) * Math.PI;
-
-      const t1 = r / rings;
-      const t2 = (r + 1) / rings;
 
       const y1 = Math.cos(phi1) * domeR;
       const rad1 = Math.sin(phi1) * domeR;
@@ -271,16 +265,51 @@ class FloatingIslandScene extends BaseScene {
         const p21 = { x: Math.cos(a1) * rad2, y: y2, z: Math.sin(a1) * rad2 };
         const p22 = { x: Math.cos(a2) * rad2, y: y2, z: Math.sin(a2) * rad2 };
 
-        const c11 = evalDomeColor(t1, a1);
-        const c12 = evalDomeColor(t1, a2);
-        const c21 = evalDomeColor(t2, a1);
-        const c22 = evalDomeColor(t2, a2);
+        const c11 = evalDomeColor(phi1, a1);
+        const c12 = evalDomeColor(phi1, a2);
+        const c21 = evalDomeColor(phi2, a1);
+        const c22 = evalDomeColor(phi2, a2);
 
         // Facing inward
         screens.addVertexColoredTriangle(p11, c11, p21, c21, p12, c12);
         screens.addVertexColoredTriangle(p12, c12, p21, c21, p22, c22);
       }
     }
+
+    // Glowing sun disc + warm corona inside the clear sky dome
+    const sunDist = domeR * 0.90;
+    const sunCenter = { x: sunDir.x * sunDist, y: sunDir.y * sunDist, z: sunDir.z * sunDist };
+    // Orthonormal tangent basis perpendicular to sunDir
+    const ux = -sunDir.z;
+    const uz = sunDir.x;
+    const uLen = Math.hypot(ux, uz) || 1;
+    const tx = ux / uLen;
+    const tz = uz / uLen;
+    const bx = sunDir.y * tz;
+    const by = sunDir.z * tx - sunDir.x * tz;
+    const bz = -sunDir.y * tx;
+
+    const addSunDisc = (radius, colCenter, colEdge, segs) => {
+      for (let i = 0; i < segs; i++) {
+        const a1 = (i / segs) * Math.PI * 2;
+        const a2 = ((i + 1) / segs) * Math.PI * 2;
+        const c1 = Math.cos(a1), s1 = Math.sin(a1);
+        const c2 = Math.cos(a2), s2 = Math.sin(a2);
+        const p1 = {
+          x: sunCenter.x + (tx * c1 + bx * s1) * radius,
+          y: sunCenter.y + (by * s1) * radius,
+          z: sunCenter.z + (tz * c1 + bz * s1) * radius
+        };
+        const p2 = {
+          x: sunCenter.x + (tx * c2 + bx * s2) * radius,
+          y: sunCenter.y + (by * s2) * radius,
+          z: sunCenter.z + (tz * c2 + bz * s2) * radius
+        };
+        screens.addVertexColoredTriangle(sunCenter, colCenter, p1, colEdge, p2, colEdge);
+      }
+    };
+    addSunDisc(34, [1.0, 0.96, 0.78, 1.0], [0.85, 0.93, 1.0, 1.0], 24);
+    addSunDisc(18, [1.0, 0.99, 0.92, 1.0], [1.0, 0.94, 0.68, 1.0], 24);
   }
 
   /**
