@@ -250,6 +250,32 @@ class MeshBuilder {
     this.addTriangle(p1, p2, p3, color, customNormal);
   }
 
+  addAnimatedBeamTri(pO, p1, p2, color, swayX, phase, swayZ) {
+    this._ensure(3);
+    const v = this._vertCount;
+    const pIdx = v * 3;
+    const cIdx = v * 4;
+    const pos = this._posBuf;
+    const norm = this._normBuf;
+    const col = this._colBuf;
+
+    pos[pIdx] = pO.x; pos[pIdx + 1] = pO.y; pos[pIdx + 2] = pO.z;
+    pos[pIdx + 3] = p1.x; pos[pIdx + 4] = p1.y; pos[pIdx + 5] = p1.z;
+    pos[pIdx + 6] = p2.x; pos[pIdx + 7] = p2.y; pos[pIdx + 8] = p2.z;
+
+    // Apex (pO) stays pinned (0,0,0); floor cone vertices carry (swayX, phase, swayZ)
+    norm[pIdx] = 0; norm[pIdx + 1] = 0; norm[pIdx + 2] = 0;
+    norm[pIdx + 3] = swayX; norm[pIdx + 4] = phase; norm[pIdx + 5] = swayZ;
+    norm[pIdx + 6] = swayX; norm[pIdx + 7] = phase; norm[pIdx + 8] = swayZ;
+
+    const r = color[0], g = color[1], b = color[2], a = color[3] !== undefined ? color[3] : 1.0;
+    col[cIdx] = r; col[cIdx + 1] = g; col[cIdx + 2] = b; col[cIdx + 3] = a;
+    col[cIdx + 4] = r; col[cIdx + 5] = g; col[cIdx + 6] = b; col[cIdx + 7] = a;
+    col[cIdx + 8] = r; col[cIdx + 9] = g; col[cIdx + 10] = b; col[cIdx + 11] = a;
+
+    this._vertCount = v + 3;
+  }
+
   addQuad(p1, p2, p3, p4, color, customNormal) {
     let nx = 0, ny = 1, nz = 0;
     if (customNormal) {
@@ -604,13 +630,17 @@ class MeshBuilder {
     const hw = 0.495;
     const topHw = hw * 0.94;
     const hd = 0.49;
-    const botY = 0.04;
+    const panBotY = 0.19;
     const panFrontY = 0.31;
     const panBackY = 0.28;
     const backTopY = 0.78;
+    const rTopY = backTopY - 0.01;
+    const shellThick = 0.048;
     const zFront = hd;
-    const zBackFront = -hd * 0.56;
-    const zBackRear = -hd * 0.94;
+    const zBackFront = -hd * 0.72;
+    const zBackRear = zBackFront - shellThick;
+    const zBackTopFront = -hd * 0.88;
+    const zBackTopRear = zBackTopFront - shellThick;
 
     // 1. Seat pan top (part=1.0)
     proto._writeQuadRaw(
@@ -623,76 +653,121 @@ class MeshBuilder {
     );
     // 2. Seat pan front skirt (part=1.0)
     proto._writeQuadRaw(
-      -hw, botY, zFront,
+      -hw, panBotY, zFront,
       -hw, panFrontY, zFront,
       hw, panFrontY, zFront,
-      hw, botY, zFront,
-      0, 0, 1,
-      0.86, 0.86, 0.86, 1.0
+      hw, panBotY, zFront,
+      0, -0.15, 1,
+      0.91, 0.91, 0.91, 1.0
     );
     // 3. Seat pan left side (planar quad, part=1.0)
     proto._writeQuadRaw(
-      -hw, botY, zBackFront,
+      -hw, panBotY, zBackFront,
       -hw, panBackY, zBackFront,
       -hw, panFrontY, zFront,
-      -hw, botY, zFront,
+      -hw, panBotY, zFront,
       -1, 0, 0,
-      0.88, 0.88, 0.88, 1.0
+      0.91, 0.91, 0.91, 1.0
     );
     // 4. Seat pan right side (planar quad, part=1.0)
     proto._writeQuadRaw(
-      hw, botY, zFront,
+      hw, panBotY, zFront,
       hw, panFrontY, zFront,
       hw, panBackY, zBackFront,
-      hw, botY, zBackFront,
+      hw, panBotY, zBackFront,
       1, 0, 0,
-      0.88, 0.88, 0.88, 1.0
+      0.91, 0.91, 0.91, 1.0
     );
-    // 5. Backrest front (part=2.0, separated from rear by 0.38*hd real thickness)
+    // 5. Backrest front (part=2.0, exact silhouette match to _writeSeat3D)
     proto._writeQuadRaw(
       -hw, panBackY, zBackFront,
       hw, panBackY, zBackFront,
-      topHw, backTopY, zBackFront,
-      -topHw, backTopY, zBackFront,
-      0, 0.35, 0.94,
+      topHw, backTopY, zBackTopFront,
+      -topHw, backTopY, zBackTopFront,
+      0, 0.82, 0.55,
       0.96, 0.96, 0.96, 2.0
     );
     // 6. Backrest rear (part=2.0)
     proto._writeQuadRaw(
-      hw, botY, zBackRear,
-      -hw, botY, zBackRear,
-      -topHw, backTopY, zBackRear,
-      topHw, backTopY, zBackRear,
-      0, 0.15, -0.98,
+      hw, panBotY, zBackRear,
+      -hw, panBotY, zBackRear,
+      -topHw, rTopY, zBackTopRear,
+      topHw, rTopY, zBackTopRear,
+      0, 0.25, -0.94,
       0.84, 0.84, 0.84, 2.0
     );
     // 7. Backrest top crest (part=2.0)
     proto._writeQuadRaw(
-      -topHw, backTopY, zBackFront,
-      topHw, backTopY, zBackFront,
-      topHw, backTopY, zBackRear,
-      -topHw, backTopY, zBackRear,
+      -topHw, backTopY, zBackTopFront,
+      topHw, backTopY, zBackTopFront,
+      topHw, rTopY, zBackTopRear,
+      -topHw, rTopY, zBackTopRear,
       0, 1, 0,
-      0.94, 0.94, 0.94, 2.0
+      1.0, 1.0, 1.0, 2.0
     );
-    // 8. Backrest left side (planar quad, part=2.0)
+    // 8. Backrest left side (part=2.0)
     proto._writeQuadRaw(
-      -hw, botY, zBackRear,
-      -topHw, backTopY, zBackRear,
-      -topHw, backTopY, zBackFront,
-      -hw, botY, zBackFront,
+      -hw, panBotY, zBackRear,
+      -topHw, rTopY, zBackTopRear,
+      -topHw, backTopY, zBackTopFront,
+      -hw, panBackY, zBackFront,
       -1, 0, 0,
-      0.86, 0.86, 0.86, 2.0
+      0.84, 0.84, 0.84, 2.0
     );
-    // 9. Backrest right side (planar quad, part=2.0)
+    // 9. Backrest right side (part=2.0)
     proto._writeQuadRaw(
-      hw, botY, zBackFront,
-      topHw, backTopY, zBackFront,
-      topHw, backTopY, zBackRear,
-      hw, botY, zBackRear,
+      hw, panBackY, zBackFront,
+      topHw, backTopY, zBackTopFront,
+      topHw, rTopY, zBackTopRear,
+      hw, panBotY, zBackRear,
       1, 0, 0,
-      0.86, 0.86, 0.86, 2.0
+      0.84, 0.84, 0.84, 2.0
     );
+    return proto;
+  }
+
+  /**
+   * Ultra-lightweight 3D concert glowstick prototype (54 vertices) for GPU instancing.
+   * Handle uses alpha=0.0 (un-tinted dark grip); glowing wand uses alpha=1.0 (tinted by aInstPanCol).
+   */
+  static createGlowstickPrototype() {
+    const proto = new MeshBuilder(24);
+    const writePrism = (y0, y1, r0, r1, cr, cg, cb, ca, withTopCap) => {
+      const dirs = [
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+        [0, -1]
+      ];
+      for (let i = 0; i < 4; i++) {
+        const [x0, z0] = dirs[i];
+        const [x1, z1] = dirs[(i + 1) % 4];
+        const nx = (x0 + x1) * 0.7071;
+        const nz = (z0 + z1) * 0.7071;
+        proto._writeQuadRaw(
+          x0 * r0, y0, z0 * r0,
+          x1 * r0, y0, z1 * r0,
+          x1 * r1, y1, z1 * r1,
+          x0 * r1, y1, z0 * r1,
+          nx, 0, nz,
+          cr, cg, cb, ca
+        );
+      }
+      if (withTopCap) {
+        proto._writeQuadRaw(
+          r1, y1, 0,
+          0, y1, r1,
+          -r1, y1, 0,
+          0, y1, -r1,
+          0, 1, 0,
+          cr, cg, cb, ca
+        );
+      }
+    };
+    // Dark grip handle (0.00 -> 0.15m)
+    writePrism(0.0, 0.15, 0.025, 0.025, 0.16, 0.18, 0.22, 0.0, false);
+    // Glowing wand (0.15 -> 0.56m)
+    writePrism(0.15, 0.56, 0.032, 0.022, 1.0, 1.0, 1.0, 1.0, true);
     return proto;
   }
 

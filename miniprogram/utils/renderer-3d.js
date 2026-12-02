@@ -54,6 +54,8 @@ const VERTEX_SHADER = `
   uniform float uIsInstancedSeat;
   uniform vec3 uCamEye;
   uniform float uZoomLevel;
+  uniform float uTime;
+  uniform float uBeamAnim;
   varying vec3 vNormal;
   varying vec4 vColor;
   varying vec3 vWorldPos;
@@ -64,6 +66,27 @@ const VERTEX_SHADER = `
 
   void main() {
     vUv = aUv;
+    if (uIsInstancedSeat > 1.5) {
+      float angle = sin(uTime * aInstDirDepth.z + aInstPosWidth.w) * aInstBackCol.x;
+      float cs = cos(angle);
+      float sn = sin(angle);
+      float ax = aInstDirDepth.x;
+      float az = aInstDirDepth.y;
+      vec3 worldPos = aInstPosWidth.xyz + vec3(
+        aPosition.x + ax * (aPosition.y * sn),
+        aPosition.y * cs,
+        aPosition.z + az * (aPosition.y * sn)
+      );
+      vNormal = vec3(0.0, 1.0, 0.0);
+      vec3 tint = aColor.a > 0.5 ? aInstPanCol : vec3(1.0);
+      vColor = vec4(aColor.rgb * tint, 1.0);
+      vSeatFlatCol = vColor.rgb;
+      vIsSeat = 0.0;
+      vWorldPos = worldPos;
+      vCamDist = length(worldPos - uCamEye);
+      gl_Position = uMVP * vec4(worldPos, 1.0);
+      return;
+    }
     if (uIsInstancedSeat > 0.5) {
       float seatDist = length(aInstPosWidth.xyz - uCamEye) / max(1.0, uZoomLevel);
       float seatExpand = smoothstep(22.0, 78.0, seatDist);
@@ -96,13 +119,19 @@ const VERTEX_SHADER = `
       gl_Position = uMVP * vec4(worldPos, 1.0);
       return;
     }
+    vec3 pos = aPosition;
+    if (uBeamAnim > 0.5 && aNormal.y > 0.5) {
+      float sway = sin(uTime * 1.85 + aNormal.y);
+      pos.x += aNormal.x * sway;
+      pos.z += aNormal.z * sway;
+    }
     vNormal = aNormal;
     vColor = aColor;
     vSeatFlatCol = aColor.rgb;
     vIsSeat = 0.0;
-    vWorldPos = aPosition;
-    vCamDist = length(aPosition - uCamEye);
-    gl_Position = uMVP * vec4(aPosition, 1.0);
+    vWorldPos = pos;
+    vCamDist = length(pos - uCamEye);
+    gl_Position = uMVP * vec4(pos, 1.0);
   }
 `;
 
@@ -128,6 +157,7 @@ const FRAGMENT_SHADER = `
   uniform float uZoomLevel;
   uniform float uLightsOff;
   uniform vec3 uStagePos;
+  uniform vec4 uStageFront;
   uniform float uStageGlow;
   uniform float uFieldGlow;
   uniform vec2 uFieldHalfSize;
@@ -165,7 +195,9 @@ const FRAGMENT_SHADER = `
     if (uLightsOff > 0.5) {
       float darkAmbient = 0.07 + 0.04 * hemi;
       float stageDist = length(vWorldPos.xz - uStagePos.xz);
-      float stagePool = uStageGlow * exp(-(stageDist * stageDist) / (46.0 * 46.0));
+      float forwardProj = dot(vWorldPos.xz - uStagePos.xz, uStageFront.xy);
+      float frontMask = uStageFront.z > 0.5 ? 1.0 : smoothstep(uStageFront.w - 2.0, uStageFront.w + 4.0, forwardProj);
+      float stagePool = uStageGlow * frontMask * exp(-(stageDist * stageDist) / (46.0 * 46.0));
 
       vec2 localXZ = vec2(
         vWorldPos.x * uFieldOrient.x + vWorldPos.z * uFieldOrient.y,
@@ -185,7 +217,9 @@ const FRAGMENT_SHADER = `
       // Analytic soft shadow cast onto stands and field edge under the stadium canopy
       vec2 hitXZ = vWorldPos.xz + sunDir.xz * ((uCanopyY - vWorldPos.y) / sunDir.y);
       vec2 qIn = abs(hitXZ) - max(vec2(0.0), uCanopyInnerHalf - vec2(uCanopyCornerR));
-      float dIn = length(max(qIn, 0.0)) + min(max(qIn.x, qIn.y), 0.0) - uCanopyCornerR;
+      float dIn = (uCanopyInnerHalf.x < 0.01 && uCanopyInnerHalf.y < 0.01)
+        ? 10.0
+        : (length(max(qIn, 0.0)) + min(max(qIn.x, qIn.y), 0.0) - uCanopyCornerR);
       float outerR = min(min(uCanopyOuterHalf.x, uCanopyOuterHalf.y), uCanopyCornerR + 10.0);
       vec2 qOut = abs(hitXZ) - max(vec2(0.0), uCanopyOuterHalf - vec2(outerR));
       float dOut = length(max(qOut, 0.0)) + min(max(qOut.x, qOut.y), 0.0) - outerR;
@@ -248,6 +282,8 @@ class Renderer3D {
     this.seatInstBuffers = null;
     this.seatProtoBuffers = null;
     this.seatSimpleProtoBuffers = null;
+    this.glowstickInstBuffers = null;
+    this.glowstickProtoBuffers = null;
     this.instExt = null;
 
     this._needsRender = true;
@@ -278,8 +314,15 @@ class Renderer3D {
     }
   }
 
+  hasGlowstickAnimation() {
+    if (!this.isLightsOffScene() || this.viewMode !== 'concert') return false;
+    const hasBeams = Boolean(this.beamBuffers && this.beamBuffers.count > 0);
+    const hasGlow = Boolean(this.glowstickInstBuffers && this.glowstickInstBuffers.count > 0);
+    return hasGlow || hasBeams;
+  }
+
   needsRender() {
-    return Boolean(this._needsRender);
+    return Boolean(this._needsRender || this.hasGlowstickAnimation());
   }
 
   hasDynamicAnimation() {
@@ -346,6 +389,7 @@ class Renderer3D {
     this.uniMVP = gl.getUniformLocation(prog, 'uMVP');
     this.uniIsInstancedSeat = gl.getUniformLocation(prog, 'uIsInstancedSeat');
     this.uniTime = gl.getUniformLocation(prog, 'uTime');
+    this.uniBeamAnim = gl.getUniformLocation(prog, 'uBeamAnim');
     this.uniIsUnlit = gl.getUniformLocation(prog, 'uIsUnlit');
     this.uniUseTex = gl.getUniformLocation(prog, 'uUseTex');
     this.uniTexBrightness = gl.getUniformLocation(prog, 'uTexBrightness');
@@ -354,6 +398,7 @@ class Renderer3D {
     this.uniZoomLevel = gl.getUniformLocation(prog, 'uZoomLevel');
     this.uniLightsOff = gl.getUniformLocation(prog, 'uLightsOff');
     this.uniStagePos = gl.getUniformLocation(prog, 'uStagePos');
+    this.uniStageFront = gl.getUniformLocation(prog, 'uStageFront');
     this.uniStageGlow = gl.getUniformLocation(prog, 'uStageGlow');
     this.uniFieldGlow = gl.getUniformLocation(prog, 'uFieldGlow');
     this.uniFieldHalfSize = gl.getUniformLocation(prog, 'uFieldHalfSize');
@@ -371,10 +416,13 @@ class Renderer3D {
       this.seatProtoBuffers = this.uploadMesh(proto);
       const simpleProto = MeshBuilder.createSeatSimplePrototype();
       this.seatSimpleProtoBuffers = this.uploadMesh(simpleProto);
+      const glowProto = MeshBuilder.createGlowstickPrototype();
+      this.glowstickProtoBuffers = this.uploadMesh(glowProto);
     } else {
       this.instExt = null;
       this.seatProtoBuffers = null;
       this.seatSimpleProtoBuffers = null;
+      this.glowstickProtoBuffers = null;
     }
 
     gl.enable(gl.DEPTH_TEST);
@@ -784,6 +832,7 @@ class Renderer3D {
     this.disposeBufferGroup(this.birdRoofWireBuffers);
     this.disposeBufferGroup(this.ledBuffers);
     this.disposeBufferGroup(this.seatInstBuffers);
+    this.disposeBufferGroup(this.glowstickInstBuffers);
     if (Array.isArray(this.ribbonDraws)) {
       for (let i = 0; i < this.ribbonDraws.length; i++) {
         const rd = this.ribbonDraws[i];
@@ -805,6 +854,7 @@ class Renderer3D {
     this.birdRoofWireBuffers = null;
     this.ledBuffers = null;
     this.seatInstBuffers = null;
+    this.glowstickInstBuffers = null;
 
     let estRows = 0;
     const tiers = (this.venue && this.venue.standTiers) || [];
@@ -915,6 +965,9 @@ class Renderer3D {
     }
     if (useInstancing && solid.seatInstanceCount > 0) {
       this.seatInstBuffers = this.uploadSeatInstances(solid.seatInstances, solid.seatInstanceCount);
+      if (this.viewMode === 'concert') {
+        this.glowstickInstBuffers = this.buildGlowstickInstances(solid.seatInstances, solid.seatInstanceCount);
+      }
     }
   }
 
@@ -963,16 +1016,101 @@ class Renderer3D {
     return { instBuf, count: instCount };
   }
 
-  drawInstancedSeats(useSimpleProto) {
-    const proto = (useSimpleProto && this.seatSimpleProtoBuffers) ? this.seatSimpleProtoBuffers : this.seatProtoBuffers;
-    if (!this.instExt || !proto || !this.seatInstBuffers || this.seatInstBuffers.count === 0) {
+  buildGlowstickInstances(seatInstances, seatCount) {
+    if (!seatInstances || seatCount <= 0 || !this.venue) return null;
+    const st = getStageTransform(this.venue);
+    const isCenterStage = st.type === 'center-stage';
+    const stagePos = rotateXZ(st.stageLocalX || 0, st.stageLocalZ || 0, st.rotFromSouthDeg || 0);
+    const frontX = st.facingX;
+    const frontZ = st.facingZ;
+
+    // 5 soft self-luminous concert neon colors
+    const palette = [
+      [1.00, 0.38, 0.66], // Rose Pink
+      [0.34, 0.84, 1.00], // Ice Cyan
+      [1.00, 0.78, 0.30], // Amber Gold
+      [0.36, 0.96, 0.68], // Mint Green
+      [0.76, 0.50, 1.00]  // Soft Violet
+    ];
+    // 3 distinct sway timing groups (different frequencies & base phase offsets)
+    const freqs = [2.35, 2.85, 3.35];
+    const phaseBases = [0.0, 2.094, 4.189];
+
+    // Pre-allocate worst-case ~1/3 of seats (13 floats/instance)
+    const maxCount = Math.ceil(seatCount / 3) + 4;
+    const buf = new Float32Array(maxCount * 13);
+    let count = 0;
+    let skipCountdown = 1;
+
+    for (let i = 0; i < seatCount; i++) {
+      const sOff = i * 13;
+      const cx = seatInstances[sOff];
+      const cy = seatInstances[sOff + 1];
+      const cz = seatInstances[sOff + 2];
+      const fx = seatInstances[sOff + 4];
+      const fz = seatInstances[sOff + 5];
+
+      if (!isCenterStage) {
+        const dx = cx - stagePos.x;
+        const dz = cz - stagePos.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        // Front-facing sector cone (±70° around stage front vector: cos(70°) ≈ 0.342)
+        const dotFront = (dx * frontX + dz * frontZ) / dist;
+        if (dotFront < 0.342) continue;
+        // Seat itself should face toward the stage rather than away
+        const toStageDot = (-dx * fx + -dz * fz) / dist;
+        if (toStageDot < 0.25) continue;
+      }
+
+      if (skipCountdown > 0) {
+        skipCountdown--;
+        continue;
+      }
+      // Deterministic 3..5 seat spacing
+      const h = ((i * 2654435761) >>> 0);
+      skipCountdown = 2 + (h % 3);
+
+      const group = (h >>> 3) % 3;
+      const phaseJitter = ((h >>> 6) % 100) * 0.0055;
+      const phase = phaseBases[group] + phaseJitter;
+      const freq = freqs[group];
+
+      // Varied sway plane angle so glowsticks don't all wave in one direction
+      const swayYaw = (((h >>> 13) % 360) * DEG2RAD);
+      const ax = Math.cos(swayYaw);
+      const az = Math.sin(swayYaw);
+      const swayAmp = 0.38 + (((h >>> 21) % 20) * 0.01); // 0.38..0.57 rad (~22°..33°)
+      const col = palette[(h >>> 26) % palette.length];
+
+      const outOff = count * 13;
+      buf[outOff] = cx;
+      buf[outOff + 1] = cy + 0.50;
+      buf[outOff + 2] = cz;
+      buf[outOff + 3] = phase;
+      buf[outOff + 4] = ax;
+      buf[outOff + 5] = az;
+      buf[outOff + 6] = freq;
+      buf[outOff + 7] = col[0];
+      buf[outOff + 8] = col[1];
+      buf[outOff + 9] = col[2];
+      buf[outOff + 10] = swayAmp;
+      buf[outOff + 11] = 0;
+      buf[outOff + 12] = 0;
+      count++;
+    }
+
+    if (count === 0) return null;
+    return this.uploadSeatInstances(buf.subarray(0, count * 13), count);
+  }
+
+  _drawInstancedProto(proto, inst, modeFlag, unlitFlag) {
+    if (!this.instExt || !proto || !inst || inst.count === 0) {
       return;
     }
     const gl = this.gl;
-    const inst = this.seatInstBuffers;
 
-    if (this.uniIsInstancedSeat) gl.uniform1f(this.uniIsInstancedSeat, 1.0);
-    gl.uniform1f(this.uniIsUnlit, 0.0);
+    if (this.uniIsInstancedSeat) gl.uniform1f(this.uniIsInstancedSeat, modeFlag);
+    gl.uniform1f(this.uniIsUnlit, unlitFlag);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, proto.posBuf);
     gl.enableVertexAttribArray(this.attribPos);
@@ -1028,6 +1166,15 @@ class Renderer3D {
       gl.disableVertexAttribArray(this.attribInstBackCol);
     }
     if (this.uniIsInstancedSeat) gl.uniform1f(this.uniIsInstancedSeat, 0.0);
+  }
+
+  drawInstancedSeats(useSimpleProto) {
+    const proto = (useSimpleProto && this.seatSimpleProtoBuffers) ? this.seatSimpleProtoBuffers : this.seatProtoBuffers;
+    this._drawInstancedProto(proto, this.seatInstBuffers, 1.0, 0.0);
+  }
+
+  drawInstancedGlowsticks() {
+    this._drawInstancedProto(this.glowstickProtoBuffers, this.glowstickInstBuffers, 2.0, 1.0);
   }
 
   drawBufferGroup(bufGroup, isUnlit, drawMode) {
@@ -1166,10 +1313,18 @@ class Renderer3D {
       if (hasStage) {
         const st = getStageTransform(this.venue);
         const stageWorld = rotateXZ(st.stageLocalX || 0, st.stageLocalZ || 0, st.rotFromSouthDeg || 0);
+        const sd = Number(this.venue.infield.stageConfig.depth) || 20;
+        const isCenterStage = st.type === 'center-stage' ? 1.0 : 0.0;
         gl.uniform3f(this.uniStagePos, stageWorld.x, 0.0, stageWorld.z);
+        if (this.uniStageFront && typeof gl.uniform4f === 'function') {
+          gl.uniform4f(this.uniStageFront, st.facingX, st.facingZ, isCenterStage, -sd * 0.48);
+        }
         gl.uniform1f(this.uniStageGlow, 1.0);
       } else {
         gl.uniform3f(this.uniStagePos, 0.0, 0.0, 0.0);
+        if (this.uniStageFront && typeof gl.uniform4f === 'function') {
+          gl.uniform4f(this.uniStageFront, 0.0, 1.0, 0.0, 0.0);
+        }
         gl.uniform1f(this.uniStageGlow, 0.0);
       }
     }
@@ -1235,7 +1390,10 @@ class Renderer3D {
       this.drawBufferGroup(this.roofSolidBuffers, false);
     }
 
-    // 1b. Self-luminous elements (VIP suite warm cove lighting + LED screens + dynamic sparkles)
+    // 1b. Self-luminous elements (VIP suite warm cove lighting + LED screens + dynamic sparkles + night glowsticks)
+    if (this.isLightsOffScene() && this.viewMode === 'concert') {
+      this.drawInstancedGlowsticks();
+    }
     if (this.screenBuffers && this.screenBuffers.count > 0) {
       this.drawBufferGroup(this.screenBuffers, true);
     }
@@ -1269,10 +1427,12 @@ class Renderer3D {
       this.drawBufferGroup(this.roofAlphaBuffers, false);
     }
 
-    // 3. Soft concert stage spotlight beams
+    // 3. Soft concert stage spotlight beams (animate in night mode only)
     if (this.viewMode === 'concert') {
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+      if (this.uniBeamAnim) gl.uniform1f(this.uniBeamAnim, isLightsOff ? 1.0 : 0.0);
       this.drawBufferGroup(this.beamBuffers, true);
+      if (this.uniBeamAnim) gl.uniform1f(this.uniBeamAnim, 0.0);
     }
 
     gl.depthMask(true);

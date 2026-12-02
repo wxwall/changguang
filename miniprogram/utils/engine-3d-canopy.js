@@ -117,6 +117,17 @@ class CanopyMixinHolder {
     const rg = roofRgb.g / 255;
     const rb = roofRgb.b / 255;
 
+    const facade = this.venue && this.venue.facade;
+    const wallHex = overrides.wall || (facade && facade.wallColor) || '#CBD5E1';
+    const wallRgb = parseHexRgb(wallHex) || { r: 203, g: 213, b: 225 };
+    const wr = wallRgb.r / 255;
+    const wg = wallRgb.g / 255;
+    const wb = wallRgb.b / 255;
+
+    const roofStructureType = (roof && (roof.structureType || roof.type)) || '';
+    const isEnclosed = roofStructureType === 'enclosed';
+    const connectToStand = Boolean(roof && roof.connectToStand);
+
     const clearance = (roof && roof.clearanceHeightM !== undefined) ? Number(roof.clearanceHeightM) : 3.5;
     const thickness = (roof && roof.trussDepthM !== undefined)
       ? Math.max(0.4, Number(roof.trussDepthM))
@@ -140,15 +151,52 @@ class CanopyMixinHolder {
     const lastRiserH = lastTier.defaultRiserHeight || (lastPitch * Math.tan(lastSlope * DEG2RAD));
     const flatTopBowl = (lastTier.baseElevation || 14) + Math.max(0, lastRows - 1) * lastRiserH;
 
+    let enclosedApexYBot = null;
+    if (isEnclosed) {
+      let maxYBot = -Infinity;
+      let outRSum = 0;
+      const sampleDegs = [0, 45, 90, 135, 180, 225, 270, 315];
+      for (let i = 0; i < sampleDegs.length; i++) {
+        const deg = sampleDegs[i];
+        const pt = evalTierPoint(this.venue, lastTierIdx, deg, 1);
+        outRSum += Math.hypot(pt.outX, pt.outZ);
+        let yb;
+        if (isMorphedLast) {
+          const rFloat = getTierRowsAtAngleFloat(this.venue, lastTierIdx, lastTier, null, deg);
+          yb = (lastTier.baseElevation || 14) + Math.max(0, rFloat - 1) * lastRiserH + clearance;
+        } else {
+          yb = roof ? (flatTopBowl + clearance) : Math.max(maxElev, flatTopBowl + 3.5);
+        }
+        if (yb > maxYBot) maxYBot = yb;
+      }
+      const avgOutR = outRSum / sampleDegs.length;
+      const crownRise = Math.max(2.0, (avgOutR + outerOverhang) * Math.max(0.03, slopeTan));
+      enclosedApexYBot = maxYBot + crownRise;
+    }
+
     const evalRoofCrossSection = (deg) => {
       const pt = evalTierPoint(this.venue, lastTierIdx, deg, 1);
       const rLen = Math.hypot(pt.outX, pt.outZ) || 1;
       const nx = isMorphedLast ? (pt.outX / rLen) : pt.nx;
       const nz = isMorphedLast ? (pt.outZ / rLen) : pt.nz;
 
+      let standTopY;
+      let yBot;
+      if (isMorphedLast) {
+        const rFloat = getTierRowsAtAngleFloat(this.venue, lastTierIdx, lastTier, null, deg);
+        standTopY = (lastTier.baseElevation || 14) + Math.max(0, rFloat - 1) * lastRiserH;
+        yBot = standTopY + clearance;
+      } else {
+        standTopY = flatTopBowl;
+        yBot = roof ? (flatTopBowl + clearance) : Math.max(maxElev, flatTopBowl + 3.5);
+      }
+
       let xIn;
       let zIn;
-      if (hasCoveragePct) {
+      if (isEnclosed) {
+        xIn = 0;
+        zIn = 0;
+      } else if (hasCoveragePct) {
         const infPt = evalInfieldPerimeterAndNormal(deg, infLen, infWid, infRad, infShape);
         const pct = innerCoveragePct / 100;
         xIn = pt.outX + (infPt.x - pt.outX) * pct;
@@ -165,31 +213,30 @@ class CanopyMixinHolder {
       const inReach = Math.hypot(pt.outX - xIn, pt.outZ - zIn);
       const xOut = pt.outX + nx * outerOverhang;
       const zOut = pt.outZ + nz * outerOverhang;
-      const rise = hasCoveragePct ? (inReach + outerOverhang) * slopeTan : 0.8;
-
-      let yBot;
-      if (isMorphedLast) {
-        const rFloat = getTierRowsAtAngleFloat(this.venue, lastTierIdx, lastTier, null, deg);
-        yBot = (lastTier.baseElevation || 14) + Math.max(0, rFloat - 1) * lastRiserH + clearance;
-      } else {
-        yBot = roof ? (flatTopBowl + clearance) : Math.max(maxElev, flatTopBowl + 3.5);
-      }
+      const rise = isEnclosed
+        ? (enclosedApexYBot - yBot)
+        : (hasCoveragePct ? (inReach + outerOverhang) * slopeTan : 0.8);
+      const totalRun = inReach + Math.max(0, outerOverhang);
+      const roofBotAtStandY = (totalRun > 1e-4 && outerOverhang > 0)
+        ? yBot + rise * (outerOverhang / totalRun)
+        : yBot;
 
       return {
-        pt, nx, nz, xIn, zIn, xOut, zOut, yBot, yTop: yBot + thickness, rise
+        pt, nx, nz, xIn, zIn, xOut, zOut, standTopY, yBot, yTop: yBot + thickness, rise, roofBotAtStandY
       };
     };
 
     return {
       roof, ringAngles, isAngleDeleted, evalRoofCrossSection,
-      rr, rg, rb, outerOverhang, trussRibCount, infLen, infWid
+      rr, rg, rb, wr, wg, wb, outerOverhang, trussRibCount, infLen, infWid,
+      isEnclosed, connectToStand
     };
   }
 
   getCanopyShadowParams() {
     const ctx = this._createCanopyContext();
     if (!ctx) return { enabled: false };
-    const { isAngleDeleted, evalRoofCrossSection, infLen, infWid } = ctx;
+    const { isAngleDeleted, evalRoofCrossSection, infLen, infWid, isEnclosed } = ctx;
     const infield = (this.venue && this.venue.infield) || {};
     const infShape = infield.shape || 'rounded-rect';
     const infRad = Number.isFinite(Number(infield.cornerRadius)) ? Number(infield.cornerRadius) : 12;
@@ -217,15 +264,17 @@ class CanopyMixinHolder {
     }
     const baseHalfX = Math.max(1, infLen * 0.5);
     const scale = inHalfX / baseHalfX;
-    let cornerR = infShape === 'ellipse' || infShape === 'circle'
-      ? Math.min(inHalfX, inHalfZ)
-      : Math.max(4, Math.min(Math.min(inHalfX, inHalfZ), infRad * scale));
+    let cornerR = isEnclosed
+      ? 0
+      : (infShape === 'ellipse' || infShape === 'circle'
+        ? Math.min(inHalfX, inHalfZ)
+        : Math.max(4, Math.min(Math.min(inHalfX, inHalfZ), infRad * scale)));
     if (!Number.isFinite(cornerR)) cornerR = 12;
 
     return {
       enabled: true,
       canopyY: ySum / activeSamples,
-      innerHalf: [inHalfX, inHalfZ],
+      innerHalf: isEnclosed ? [0, 0] : [inHalfX, inHalfZ],
       outerHalf: [outHalfX, outHalfZ],
       cornerR
     };
@@ -234,7 +283,7 @@ class CanopyMixinHolder {
   buildStadiumCanopyBirdOutline(alpha, wire) {
     const ctx = this._createCanopyContext();
     if (!ctx) return;
-    const { ringAngles, isAngleDeleted, evalRoofCrossSection, rr, rg, rb } = ctx;
+    const { ringAngles, isAngleDeleted, evalRoofCrossSection, rr, rg, rb, isEnclosed } = ctx;
 
     // Very faint translucent tint so stands & infield remain 100% clearly visible
     const ghostCol = [
@@ -271,7 +320,9 @@ class CanopyMixinHolder {
         alpha.addQuad(in1, out1, out2, in2, ghostCol, { x: 0, y: 1, z: 0 });
       }
       if (hasWire) {
-        wire.addLine(in1, in2, lineCol);
+        if (!isEnclosed) {
+          wire.addLine(in1, in2, lineCol);
+        }
         wire.addLine(out1, out2, lineCol);
 
         const outerLen = Math.hypot(c2.xOut - c1.xOut, c2.zOut - c1.zOut);
@@ -356,7 +407,8 @@ class CanopyMixinHolder {
     if (!ctx) return;
     const {
       roof, ringAngles, isAngleDeleted, evalRoofCrossSection,
-      rr, rg, rb, outerOverhang, trussRibCount, infLen, infWid
+      rr, rg, rb, wr, wg, wb, outerOverhang, trussRibCount, infLen, infWid,
+      isEnclosed, connectToStand
     } = ctx;
 
     const isTranslucent = Boolean(roof && roof.translucent && alpha);
@@ -369,6 +421,9 @@ class CanopyMixinHolder {
     const topCol = [rr, rg, rb, memAlpha];
     const soffitCol = [rr * 0.72, rg * 0.72, rb * 0.72, memAlpha];
     const fasciaCol = [Math.min(1.0, rr * 1.25), Math.min(1.0, rg * 1.25), Math.min(1.0, rb * 1.25), 1.0];
+    const curtainOuterCol = [wr, wg, wb, 1.0];
+    const curtainInnerCol = [wr * 0.82, wg * 0.82, wb * 0.82, 1.0];
+    const eavesSoffitCol = [rr * 0.78, rg * 0.78, rb * 0.78, 1.0];
 
     const floodRgb = parseHexRgb((roof && roof.floodlightColor) || '#ffffff') || { r: 255, g: 255, b: 255 };
     const lightStripCol = [
@@ -423,14 +478,16 @@ class CanopyMixinHolder {
         { x: 0, y: -1, z: 0 }
       );
 
-      // Inner tension-ring fascia
-      solid.addQuad(
-        { x: c1.xIn, y: c1.yBot + c1.rise, z: c1.zIn },
-        { x: c1.xIn, y: c1.yTop + c1.rise, z: c1.zIn },
-        { x: c2.xIn, y: c2.yTop + c2.rise, z: c2.zIn },
-        { x: c2.xIn, y: c2.yBot + c2.rise, z: c2.zIn },
-        fasciaCol
-      );
+      // Inner tension-ring fascia (omit on enclosed dome with no atrium opening)
+      if (!isEnclosed) {
+        solid.addQuad(
+          { x: c1.xIn, y: c1.yBot + c1.rise, z: c1.zIn },
+          { x: c1.xIn, y: c1.yTop + c1.rise, z: c1.zIn },
+          { x: c2.xIn, y: c2.yTop + c2.rise, z: c2.zIn },
+          { x: c2.xIn, y: c2.yBot + c2.rise, z: c2.zIn },
+          fasciaCol
+        );
+      }
 
       // Outer eaves fascia
       solid.addQuad(
@@ -440,6 +497,44 @@ class CanopyMixinHolder {
         { x: c1.xOut, y: c1.yTop, z: c1.zOut },
         fasciaCol
       );
+
+      // Connect roof underside to top stand outer edge (curtain wall + horizontal eaves soffit)
+      if (connectToStand) {
+        const wallThick = 0.45;
+        const in1X = c1.pt.outX - c1.nx * wallThick;
+        const in1Z = c1.pt.outZ - c1.nz * wallThick;
+        const in2X = c2.pt.outX - c2.nx * wallThick;
+        const in2Z = c2.pt.outZ - c2.nz * wallThick;
+
+        const w1BotOut = { x: c1.pt.outX, y: c1.standTopY, z: c1.pt.outZ };
+        const w2BotOut = { x: c2.pt.outX, y: c2.standTopY, z: c2.pt.outZ };
+        const w1TopOut = { x: c1.pt.outX, y: c1.yBot, z: c1.pt.outZ };
+        const w2TopOut = { x: c2.pt.outX, y: c2.yBot, z: c2.pt.outZ };
+
+        const w1BotIn = { x: in1X, y: c1.standTopY, z: in1Z };
+        const w2BotIn = { x: in2X, y: c2.standTopY, z: in2Z };
+        const w1TopIn = { x: in1X, y: c1.roofBotAtStandY, z: in1Z };
+        const w2TopIn = { x: in2X, y: c2.roofBotAtStandY, z: in2Z };
+
+        // Exterior curtain wall face (outward normal)
+        solid.addQuad(w1BotOut, w1TopOut, w2TopOut, w2BotOut, curtainOuterCol);
+        // Interior curtain wall face (offset inward by wallThick to prevent z-fighting)
+        solid.addQuad(w2BotIn, w2TopIn, w1TopIn, w1BotIn, curtainInnerCol);
+
+        // Horizontal soffit under outer overhang (offset -0.08m below sloped roof soffit to prevent z-fighting)
+        if (outerOverhang > 0.05) {
+          const soffit1Y = c1.yBot - 0.08;
+          const soffit2Y = c2.yBot - 0.08;
+          solid.addQuad(
+            { x: c1.xOut, y: soffit1Y, z: c1.zOut },
+            { x: c1.pt.outX, y: soffit1Y, z: c1.pt.outZ },
+            { x: c2.pt.outX, y: soffit2Y, z: c2.pt.outZ },
+            { x: c2.xOut, y: soffit2Y, z: c2.zOut },
+            eavesSoffitCol,
+            { x: 0, y: -1, z: 0 }
+          );
+        }
+      }
 
       // Radial end-cap at start of kept wing if previous angle is deleted
       if (isAngleDeleted(deg1 - 5e-5)) {
@@ -464,10 +559,15 @@ class CanopyMixinHolder {
       }
 
       if (showFloodlights && i % 4 === 0) {
-        const mx = (c1.xIn + c2.xIn) / 2;
-        const mz = (c1.zIn + c2.zIn) / 2;
-        const my = (c1.yBot + c1.rise + c2.yBot + c2.rise) / 2 - 0.35;
-        const rotL = Math.atan2(-(c2.zIn - c1.zIn), c2.xIn - c1.xIn);
+        const tLight = isEnclosed ? 0.45 : 1.0;
+        const mx1 = c1.xOut + (c1.xIn - c1.xOut) * tLight;
+        const mz1 = c1.zOut + (c1.zIn - c1.zOut) * tLight;
+        const mx2 = c2.xOut + (c2.xIn - c2.xOut) * tLight;
+        const mz2 = c2.zOut + (c2.zIn - c2.zOut) * tLight;
+        const mx = (mx1 + mx2) * 0.5;
+        const mz = (mz1 + mz2) * 0.5;
+        const my = (c1.yBot + c1.rise * tLight + c2.yBot + c2.rise * tLight) * 0.5 - 0.35;
+        const rotL = Math.atan2(-(mz2 - mz1), mx2 - mx1);
         const isOff = this.isLightsOffScene && this.isLightsOffScene();
         const floodOn = !isOff || this.viewMode !== 'concert';
         const target = (floodOn && screens) ? screens : solid;

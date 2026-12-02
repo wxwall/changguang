@@ -120,6 +120,8 @@ Page({
         cameraMode: 'seat',
         loadingVenues: false,
         switchingVenueName: initialVenue.shortLabel || initialVenue.name || '场馆'
+      }, () => {
+        this.refreshCanvasSizes(60);
       });
 
       this.applyVenueToRenderers(initialVenue, sightline, 'seat');
@@ -158,6 +160,7 @@ Page({
       }
     }
     this.applySelectionToRenderers();
+    this.refreshCanvasSizes(60);
   },
 
   onReady() {
@@ -177,6 +180,10 @@ Page({
   onUnload() {
     this.clearAutoFlyTimer();
     this.stopRenderLoop();
+  },
+
+  onResize() {
+    this.refreshCanvasSizes(60);
   },
 
   startRenderLoop() {
@@ -230,16 +237,24 @@ Page({
     wx.createSelectorQuery()
       .in(this)
       .select('#seatmap2d')
-      .fields({ node: true, size: true })
+      .fields({ node: true, size: true, rect: true })
       .exec((res) => {
         if (!res || !res[0] || !res[0].node) return;
         const canvas = res[0].node;
         const width = res[0].width || 375;
         const height = res[0].height || 280;
-        canvas.width = width * dpr;
-        canvas.height = height * dpr;
+        this._canvas2dRect = {
+          left: res[0].left || 0,
+          top: res[0].top || 0,
+          width,
+          height
+        };
+        const bw = Math.max(1, Math.round(width * dpr));
+        const bh = Math.max(1, Math.round(height * dpr));
+        canvas.width = bw;
+        canvas.height = bh;
         const ctx = canvas.getContext('2d');
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.setTransform(bw / width, 0, 0, bh / height, 0, 0);
 
         this.renderer2d = new Renderer2D(canvas, ctx, width, height, dpr);
         const activeVenue2d = this.getCurrentVenue();
@@ -247,6 +262,8 @@ Page({
           this.renderer2d.setVenue(activeVenue2d, this.data.viewMode);
           this.applySelectionToRenderers();
         }
+        // Re-check CSS layout after initial render settles on Android
+        this.refreshCanvasSizes(120);
       });
 
     // 2. Initialize 3D WebGL Stadium Canvas
@@ -305,21 +322,42 @@ Page({
     }
   },
 
-  refreshCanvasSizes() {
+  refreshCanvasSizes(delayMs = 80) {
     const dpr = this._dpr || wx.getSystemInfoSync().pixelRatio || 2;
+    if (this._resizeTimer) {
+      clearTimeout(this._resizeTimer);
+    }
 
-    setTimeout(() => {
+    this._resizeTimer = setTimeout(() => {
+      this._resizeTimer = null;
       if (!this.data.is3DFullscreen && this.renderer2d) {
         wx.createSelectorQuery()
           .in(this)
           .select('#seatmap2d')
-          .fields({ size: true })
+          .fields({ size: true, rect: true })
           .exec((res) => {
             if (res && res[0] && res[0].width > 0 && res[0].height > 0) {
-              this.renderer2d.canvas.width = res[0].width * dpr;
-              this.renderer2d.canvas.height = res[0].height * dpr;
-              this.renderer2d.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-              this.renderer2d.resize(res[0].width, res[0].height);
+              const w = res[0].width;
+              const h = res[0].height;
+              this._canvas2dRect = {
+                left: res[0].left || 0,
+                top: res[0].top || 0,
+                width: w,
+                height: h
+              };
+              const bw = Math.max(1, Math.round(w * dpr));
+              const bh = Math.max(1, Math.round(h * dpr));
+              if (
+                Math.abs((this.renderer2d.width || 0) - w) > 0.5 ||
+                Math.abs((this.renderer2d.height || 0) - h) > 0.5 ||
+                this.renderer2d.canvas.width !== bw ||
+                this.renderer2d.canvas.height !== bh
+              ) {
+                this.renderer2d.canvas.width = bw;
+                this.renderer2d.canvas.height = bh;
+                this.renderer2d.ctx.setTransform(bw / w, 0, 0, bh / h, 0, 0);
+                this.renderer2d.resize(w, h);
+              }
             }
           });
       }
@@ -331,14 +369,18 @@ Page({
           .exec((res) => {
             if (res && res[0] && res[0].width > 0 && res[0].height > 0) {
               const dpr3d = Math.min(dpr, 2);
+              const bw = Math.max(1, Math.round(res[0].width * dpr3d));
+              const bh = Math.max(1, Math.round(res[0].height * dpr3d));
               this._canvas3dCss = { w: res[0].width, h: res[0].height };
-              this.renderer3d.canvas.width = res[0].width * dpr3d;
-              this.renderer3d.canvas.height = res[0].height * dpr3d;
-              this.renderer3d.resize(res[0].width * dpr3d, res[0].height * dpr3d);
+              if (this.renderer3d.canvas.width !== bw || this.renderer3d.canvas.height !== bh) {
+                this.renderer3d.canvas.width = bw;
+                this.renderer3d.canvas.height = bh;
+                this.renderer3d.resize(bw, bh);
+              }
             }
           });
       }
-    }, 80);
+    }, delayMs);
   },
 
   // 打开全部场馆列表页面
@@ -503,6 +545,8 @@ Page({
     this.setData({
       viewMode: nextMode,
       sightline
+    }, () => {
+      this.refreshCanvasSizes(60);
     });
 
     if (this.renderer2d) {
@@ -532,46 +576,47 @@ Page({
     }
   },
 
+  getCanvas2DTouchPos(t) {
+    if (!t) return { x: 0, y: 0 };
+    if (typeof t.x === 'number' && typeof t.y === 'number') {
+      return { x: t.x, y: t.y };
+    }
+    const rect = this._canvas2dRect;
+    const cx = typeof t.clientX === 'number' ? t.clientX : (typeof t.pageX === 'number' ? t.pageX : 0);
+    const cy = typeof t.clientY === 'number' ? t.clientY : (typeof t.pageY === 'number' ? t.pageY : 0);
+    if (rect) {
+      return { x: cx - rect.left, y: cy - rect.top };
+    }
+    return { x: cx, y: cy };
+  },
+
   // 2D Canvas 触摸交互（仅支持点击选区与双指缩放，禁止单指滑动平移）
   onTouchStart2D(e) {
     if (!e.touches || e.touches.length === 0) return;
     this._t2dMoved = false;
     if (e.touches.length === 1) {
-      const t = e.touches[0];
-      const x = t.x !== undefined ? t.x : t.clientX;
-      const y = t.y !== undefined ? t.y : t.clientY;
-      this._t2dStart = { x, y };
+      this._t2dStart = this.getCanvas2DTouchPos(e.touches[0]);
     } else if (e.touches.length >= 2) {
       this._t2dMoved = true;
-      const t0 = e.touches[0];
-      const t1 = e.touches[1];
-      const x0 = t0.x !== undefined ? t0.x : t0.clientX;
-      const y0 = t0.y !== undefined ? t0.y : t0.clientY;
-      const x1 = t1.x !== undefined ? t1.x : t1.clientX;
-      const y1 = t1.y !== undefined ? t1.y : t1.clientY;
-      this._t2dPinchDist = Math.hypot(x0 - x1, y0 - y1);
+      const p0 = this.getCanvas2DTouchPos(e.touches[0]);
+      const p1 = this.getCanvas2DTouchPos(e.touches[1]);
+      this._t2dPinchDist = Math.hypot(p0.x - p1.x, p0.y - p1.y);
     }
   },
 
   onTouchMove2D(e) {
     if (!this.renderer2d || !e.touches) return;
     if (e.touches.length === 1 && this._t2dStart) {
-      const t = e.touches[0];
-      const x = t.x !== undefined ? t.x : t.clientX;
-      const y = t.y !== undefined ? t.y : t.clientY;
-      const distFromStart = Math.hypot(x - this._t2dStart.x, y - this._t2dStart.y);
+      const p = this.getCanvas2DTouchPos(e.touches[0]);
+      const distFromStart = Math.hypot(p.x - this._t2dStart.x, p.y - this._t2dStart.y);
       if (distFromStart > 7) {
         this._t2dMoved = true;
       }
     } else if (e.touches.length >= 2) {
       this._t2dMoved = true;
-      const t0 = e.touches[0];
-      const t1 = e.touches[1];
-      const x0 = t0.x !== undefined ? t0.x : t0.clientX;
-      const y0 = t0.y !== undefined ? t0.y : t0.clientY;
-      const x1 = t1.x !== undefined ? t1.x : t1.clientX;
-      const y1 = t1.y !== undefined ? t1.y : t1.clientY;
-      const dist = Math.hypot(x0 - x1, y0 - y1);
+      const p0 = this.getCanvas2DTouchPos(e.touches[0]);
+      const p1 = this.getCanvas2DTouchPos(e.touches[1]);
+      const dist = Math.hypot(p0.x - p1.x, p0.y - p1.y);
       if (this._t2dPinchDist > 10) {
         const factor = dist / this._t2dPinchDist;
         this.renderer2d.scale = Math.max(0.65, Math.min(4.5, this.renderer2d.scale * factor));
@@ -656,6 +701,8 @@ Page({
       sightline,
       activeTierFilter: nextTierFilter,
       cameraMode: 'seat'
+    }, () => {
+      this.refreshCanvasSizes(60);
     });
 
     if (this.renderer3d) {

@@ -26,15 +26,29 @@ class StageMixinHolder {
       solid.addBeam3D(rotPt(lx1, y1, lz1), rotPt(lx2, y2, lz2), thick, h, col);
     };
 
-    // Volumetric dual-crossed spotlight beam cone with soft emitter-to-floor taper
+    // Volumetric dual-crossed spotlight beam cone with GPU-driven sweep
+    let beamIdx = 0;
+    const swayAxis = rotateXZ(1, 0, rotDeg);
+    const fwdAxis = rotateXZ(0, 1, rotDeg);
     const addRefinedBeam = (ox, oy, oz, tx, ty, tz, spreadW, col) => {
       const pO = rotPt(ox, oy, oz);
-      const pL = rotPt(tx - spreadW, ty, tz);
-      const pR = rotPt(tx + spreadW, ty, tz);
-      const pF = rotPt(tx, ty, tz + spreadW * 0.85);
-      const pB = rotPt(tx, ty, tz - spreadW * 0.85);
-      beams.addTriangle(pO, pL, pR, col);
-      beams.addTriangle(pO, pB, pF, col);
+      const pT = rotPt(tx, ty, tz);
+      const pL = { x: pT.x - swayAxis.x * spreadW, y: pT.y, z: pT.z - swayAxis.z * spreadW };
+      const pR = { x: pT.x + swayAxis.x * spreadW, y: pT.y, z: pT.z + swayAxis.z * spreadW };
+      const pF = { x: pT.x + fwdAxis.x * spreadW * 0.85, y: pT.y, z: pT.z + fwdAxis.z * spreadW * 0.85 };
+      const pB = { x: pT.x - fwdAxis.x * spreadW * 0.85, y: pT.y, z: pT.z - fwdAxis.z * spreadW * 0.85 };
+      const idx = beamIdx++;
+      const ampX = 12.0 + (idx % 3) * 3.5;
+      const swayX = swayAxis.x * ampX;
+      const swayZ = swayAxis.z * ampX;
+      const phase = 1.0 + idx * 0.9;
+      if (typeof beams.addAnimatedBeamTri === 'function') {
+        beams.addAnimatedBeamTri(pO, pL, pR, col, swayX, phase, swayZ);
+        beams.addAnimatedBeamTri(pO, pB, pF, col, swayX, phase, swayZ);
+      } else {
+        beams.addTriangle(pO, pL, pR, col);
+        beams.addTriangle(pO, pB, pF, col);
+      }
     };
 
     // Full-screen 100%-lit flowing aurora LED wall (unlit self-luminous vertex-colored surface)
@@ -162,9 +176,9 @@ class StageMixinHolder {
       addDetailedLEDWall(stageX - cubeW / 2, rigY, stageZ, cubeD * 0.94, cubeH * 0.92, 12, 6, -Math.PI / 2, 2.0);
 
       const beamColors = [
-        [0.35, 0.78, 1.0, 0.12],
-        [1.0, 0.76, 0.36, 0.12],
-        [0.62, 0.42, 0.98, 0.12]
+        [0.35, 0.78, 1.0, 0.22],
+        [1.0, 0.76, 0.36, 0.22],
+        [0.62, 0.42, 0.98, 0.22]
       ];
       for (let i = 0; i < 12; i++) {
         const ang = (i / 12) * Math.PI * 2;
@@ -255,9 +269,9 @@ class StageMixinHolder {
 
     // 6. Refined Lighting Fixtures (moving-head pods + emitter lenses) & Soft Volumetric Cones
     const beamPalette = [
-      [0.34, 0.80, 1.0, 0.11],  // Ice Cyan
-      [1.0, 0.76, 0.36, 0.10],  // Warm Gold
-      [0.64, 0.42, 0.98, 0.10]  // Royal Violet
+      [0.34, 0.80, 1.0, 0.22],  // Ice Cyan
+      [1.0, 0.76, 0.36, 0.22],  // Warm Gold
+      [0.64, 0.42, 0.98, 0.22]  // Royal Violet
     ];
     const lensPalette = [
       [0.65, 0.92, 1.0, 1.0],
